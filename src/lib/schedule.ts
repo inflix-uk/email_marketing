@@ -148,3 +148,33 @@ export function listTimeZones(): string[] {
   const all = new Set([DEFAULT_TIME_ZONE, "UTC", ...zones]);
   return [...all].sort((a, b) => a.localeCompare(b));
 }
+
+/** What a scheduled campaign's banner / outbox row says about when it goes out. */
+export function describeSchedule(c: {
+  scheduledAt: Date;
+  scheduledLocal?: string | null;
+  scheduledTimeZone?: string | null;
+  delivery?: string | null;
+}): string {
+  const tz = c.scheduledTimeZone ?? DEFAULT_TIME_ZONE;
+  if (c.delivery === "timezone" && c.scheduledLocal) {
+    // The wall-clock time itself (read as UTC only to format it).
+    const m = LOCAL_RE.exec(c.scheduledLocal);
+    if (m) {
+      const wall = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
+      const text = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "UTC",
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(wall);
+      return `${text} in each person's time zone`;
+    }
+  }
+  const at = formatInTimeZone(c.scheduledAt, tz);
+  return c.delivery === "smart" ? `${at}, then smart sending over 24 hours` : at;
+}

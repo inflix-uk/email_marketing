@@ -2,15 +2,16 @@ import { parseReportFilter, type ReportFilter } from "@/lib/reports/campaign";
 
 // The report's URL state: /campaigns/<id>?tab=&filter=&q=&page=&send=&bots=hide
 
-export const REPORT_TABS = ["overview", "recipients", "links", "click-map", "devices"] as const;
+export const REPORT_TABS = ["overview", "email", "recipients", "links", "click-map", "devices"] as const;
 export type ReportTab = (typeof REPORT_TABS)[number];
 
 export const REPORT_TAB_LABELS: Record<ReportTab, string> = {
   overview: "Overview",
-  recipients: "Recipients",
-  links: "Links",
+  email: "View email",
+  recipients: "Subscriber activity",
+  links: "Link activity",
   "click-map": "Click map",
-  devices: "Devices & location",
+  devices: "Location data",
 };
 
 export interface ReportState {

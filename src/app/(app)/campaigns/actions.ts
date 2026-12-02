@@ -4,15 +4,19 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { collections } from "@/db";
-import { CAMPAIGN_FORMATS, fromDoc, newId, type Campaign, type CampaignDoc, type CampaignStatus } from "@/db/schema";
+import { CAMPAIGN_FORMATS, fromDoc, newId, type Campaign, type CampaignDelivery, type CampaignDoc, type CampaignStatus } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { requirePermission, requireSession } from "@/lib/auth";
 import { ARCHIVABLE_STATUSES, normalizeFolder } from "@/lib/campaigns/workspace";
 import { can } from "@/lib/permissions";
+import { createList } from "@/lib/contacts/mutations";
 import { contentFingerprint } from "@/lib/plain-text";
+import { parseReportFilter } from "@/lib/reports/campaign";
+import { copyRecipientsToList } from "@/lib/reports/recipients-to-list";
 import { checkSchedule } from "@/lib/schedule";
 import { parseCampaignTypeFields, runCampaignTypeIntent } from "@/lib/campaign-types/form";
 import { getSettings } from "@/lib/settings";
+import { parseDelivery, timezoneCampaignStart } from "@/lib/sending/delivery";
 import { senderFromSettings } from "@/lib/sending/sender";
 import {
   CampaignError,
@@ -140,6 +144,7 @@ interface ScheduleChoice {
   at: Date;
   local: string;
   timeZone: string;
+  delivery: CampaignDelivery;
 }
 
 /** Shown on the campaign page after a new campaign was created (it gets its own URL). */
@@ -325,7 +330,10 @@ async function saveCompose(
   if (intent === "schedule") {
     const check = checkSchedule(text(formData, "when"), text(formData, "timeZone"));
     if (!check.ok) return { error: check.error, fieldErrors: { when: [check.error] } };
-    schedule = { at: check.at, local: check.local, timeZone: check.timeZone };
+    const delivery = parseDelivery(text(formData, "delivery"));
+    // In each person's time zone: start where that time comes first (see lib/sending/delivery).
+    const at = delivery === "timezone" ? (timezoneCampaignStart(check.local) ?? check.at) : check.at;
+    schedule = { at, local: check.local, timeZone: check.timeZone, delivery };
   }
 
   // Campaign type (A/B test / auto resend / RSS) settings - see src/lib/campaign-types/form.ts.
@@ -377,6 +385,12 @@ async function saveCompose(
     ...typed.fields,
     // Sending or scheduling an archived draft brings it back (otherwise it would hide in Archived, not the Outbox).
     ...(intent === "send" || intent === "schedule" ? { archivedAt: null } : {}),
+    // How it goes out over time: Send now offers everyone-now or smart sending; Send later all three.
+    ...(intent === "send"
+      ? { delivery: text(formData, "sendNowDelivery") === "smart" ? ("smart" as const) : ("standard" as const) }
+      : intent === "schedule" && schedule
+        ? { delivery: schedule.delivery }
+        : {}),
     updatedAt: now,
   };
   const { campaigns } = await collections();
@@ -446,7 +460,9 @@ async function runIntent(
     try {
       const { queued } = await queueCampaign(id);
       revalidateCampaigns();
-      return { ok: true, message: `Sending to ${formatNumber(queued)} ${queued === 1 ? "person" : "people"}.` };
+      const smart = (await campaigns.findOne({ _id: id }, { projection: { delivery: 1 } }))?.delivery === "smart";
+      const who = `${formatNumber(queued)} ${queued === 1 ? "person" : "people"}`;
+      return { ok: true, message: smart ? `Smart sending to ${who} over the next 24 hours.` : `Sending to ${who}.` };
     } catch (err) {
       return failure(err, "The campaign couldn't be sent. Please try again.");
     }
@@ -758,4 +774,61 @@ export async function deleteCampaignInList(campaignId: string): Promise<ActionSt
   if (!DELETABLE_STATUSES.includes(campaign.status)) return { error: NOT_DELETABLE };
   if ((await removeCampaigns(session, [campaign.id])) === 0) return { error: "This campaign can't be deleted right now." };
   return { ok: true, message: "Deleted." };
+}
+
+// --- Report: copy a group of recipients to a list ------------------------------
+
+const copyToListSchema = z.object({
+  filter: z.string().max(40).optional(),
+  q: z.string().max(100).optional(),
+  bots: z.string().max(10).optional(),
+  listId: z.string().trim().max(64).optional(),
+  newListName: z.string().trim().max(100).optional(),
+});
+
+/**
+ * "Actions > Copy to list" on Subscriber activity: everyone in the selected
+ * group (and search) is added to an existing or a new list. Only membership
+ * changes; statuses are left alone, so unsubscribed people stay unsubscribed.
+ */
+export async function copyRecipientsToListAction(
+  campaignId: string,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requirePermission("edit");
+  const parsed = copyToListSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: "Something in the form isn't right. Try again." };
+  const input = parsed.data;
+  const campaign = await findCampaign(campaignId);
+  if (!campaign) return NOT_FOUND;
+
+  let listId = input.listId ?? "";
+  let listName: string;
+  if (!listId || listId === "__new") {
+    const name = input.newListName ?? "";
+    if (!name) return { error: "Choose a list, or type a name for a new one." };
+    listId = await createList({ name, description: null });
+    listName = name;
+  } else {
+    const { lists } = await collections();
+    const list = await lists.findOne({ _id: listId }, { projection: { name: 1 } });
+    if (!list) return { error: "That list no longer exists." };
+    listName = list.name;
+  }
+
+  const filter = parseReportFilter(input.filter);
+  const added = await copyRecipientsToList(campaignId, filter, input.q ?? "", { hideBots: input.bots === "hide" }, listId);
+  await audit(session, "campaign.copy_to_list", {
+    type: "campaign",
+    id: campaignId,
+    details: { listId, list: listName, filter, added },
+  });
+  revalidatePath("/lists");
+  revalidatePath(`/lists/${listId}`);
+  revalidatePath("/contacts", "layout");
+  return {
+    ok: true,
+    message: added === 0 ? `Everyone here is already on ${listName}.` : `Added ${formatNumber(added)} ${added === 1 ? "person" : "people"} to ${listName}.`,
+  };
 }

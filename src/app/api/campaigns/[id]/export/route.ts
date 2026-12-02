@@ -11,6 +11,8 @@ import {
   type RecipientDoc,
 } from "@/lib/reports/campaign";
 import { CSV_BOM, csvFileName, toCsv, type CsvCell } from "@/lib/reports/csv";
+import { REPORT_TIME_ZONE } from "@/lib/reports/time-buckets";
+import { utcToZonedLocal } from "@/lib/schedule";
 
 /** Recipients written to the response per chunk. */
 const BATCH_SIZE = 1000;
@@ -33,8 +35,14 @@ const COLUMNS = [
   "error",
 ];
 
-async function csvRows(docs: RecipientDoc[], hideBots: boolean): Promise<string> {
+/** Excel reads "2026-11-27 14:05" as a date; ISO strings with "T" and "Z" stay text. Times in UK time. */
+function excelTime(value: Date | null | undefined): string {
+  return value ? utcToZonedLocal(value, REPORT_TIME_ZONE).replace("T", " ") : "";
+}
+
+async function csvRows(docs: RecipientDoc[], hideBots: boolean, excel: boolean): Promise<string> {
   const names = await contactNames(docs.map((d) => d.contactId));
+  const time = (v: Date | null | undefined): CsvCell => (excel ? excelTime(v) : v);
   const rows: CsvCell[][] = docs.map((d) => {
     const r = toRecipient(d, names.get(d.contactId) ?? "", { hideBots });
     return [
@@ -44,14 +52,14 @@ async function csvRows(docs: RecipientDoc[], hideBots: boolean): Promise<string>
       d.variant ?? "",
       r.opens,
       r.clicks,
-      d.sentAt,
-      d.openedAt,
-      d.clickedAt,
-      d.bouncedAt,
-      d.softBouncedAt,
-      d.unsubscribedAt,
-      d.complainedAt,
-      r.lastActivityAt,
+      time(d.sentAt),
+      time(d.openedAt),
+      time(d.clickedAt),
+      time(d.bouncedAt),
+      time(d.softBouncedAt),
+      time(d.unsubscribedAt),
+      time(d.complainedAt),
+      time(r.lastActivityAt),
       // Only failures carry an error worth exporting; keep it on one line.
       d.status === "failed" || d.status === "skipped" || d.bouncedAt ? (d.lastError ?? "").replace(/\s+/g, " ").trim() : "",
     ];
@@ -60,9 +68,11 @@ async function csvRows(docs: RecipientDoc[], hideBots: boolean): Promise<string>
 }
 
 /**
- * GET /api/campaigns/[id]/export?filter=&q=&bots=hide - the campaign's
- * recipients as CSV, with the same filter / search as the Recipients tab
- * (times in UTC, ISO 8601). Cells that could run as spreadsheet formulas are
+ * GET /api/campaigns/[id]/export?filter=&q=&bots=hide&format=excel - the
+ * campaign's recipients as CSV, with the same filter / search as the
+ * Subscriber activity tab. Plain CSV: UTF-8, times in UTC (ISO 8601).
+ * format=excel: with a byte-order mark (so Excel reads accents/emoji) and
+ * times as "YYYY-MM-DD HH:mm" UK time, which Excel turns into dates. Cells that could run as spreadsheet formulas are
  * prefixed with '. Streamed from a cursor in batches, so large campaigns
  * never sit in memory as a whole.
  */
@@ -83,6 +93,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const sp = request.nextUrl.searchParams;
   const filter = parseReportFilter(sp.get("filter") ?? undefined);
   const hideBots = sp.get("bots") === "hide";
+  const excel = sp.get("format") === "excel";
   const query = await recipientsQuery(campaign._id, filter, sp.get("q") ?? "", { hideBots });
 
   // Ordered by the unique (campaignId, contactId) index: stable, and no in-memory sort.
@@ -91,11 +102,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     .sort({ campaignId: 1, contactId: 1 })
     .batchSize(BATCH_SIZE);
   const encoder = new TextEncoder();
-  const suffix = filter === "all" ? "recipients" : `recipients-${filter.replace("_", "-")}`;
+  const suffix = (filter === "all" ? "recipients" : `recipients-${filter.replace("_", "-")}`) + (excel ? "-excel" : "");
 
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(encoder.encode(`${CSV_BOM}${toCsv([COLUMNS])}`));
+      controller.enqueue(encoder.encode(`${excel ? CSV_BOM : ""}${toCsv([COLUMNS])}`));
     },
     async pull(controller) {
       try {
@@ -105,7 +116,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
           if (!doc) break;
           batch.push(doc);
         }
-        if (batch.length > 0) controller.enqueue(encoder.encode(await csvRows(batch, hideBots)));
+        if (batch.length > 0) controller.enqueue(encoder.encode(await csvRows(batch, hideBots, excel)));
         if (batch.length < BATCH_SIZE) {
           await cursor.close();
           controller.close();

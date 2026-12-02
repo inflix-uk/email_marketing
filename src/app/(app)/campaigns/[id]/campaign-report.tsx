@@ -5,6 +5,8 @@ import { Card, CardBody, PageHeader, StatusBadge } from "@/components/ui/layout"
 import type { Campaign } from "@/db/schema";
 import { getReportSummary } from "@/lib/reports/campaign";
 import { formatUkDateTime } from "@/lib/reports/time-buckets";
+import { countSentToday } from "@/lib/sending";
+import { getSettings } from "@/lib/settings";
 import { cn, formatNumber } from "@/lib/utils";
 import { cancelSending, deleteCampaign, duplicateCampaign, pauseSending, resumeSending } from "../actions";
 import { ActionButton, ConfirmButton } from "../_components/action-buttons";
@@ -16,22 +18,32 @@ import { AutoRefresh } from "./auto-refresh";
 import { PrintButton } from "./print-button";
 import { ReportClickMap } from "./report-click-map";
 import { ReportDevices } from "./report-devices";
+import { ReportEmail } from "./report-email";
 import { ReportLinks } from "./report-links";
 import { ReportOverview } from "./report-overview";
 import { ReportRecipients } from "./report-recipients";
 import { REPORT_TAB_LABELS, REPORT_TABS, reportHref, type ReportState } from "./report-state";
 
+/** The daily send limit (Settings > Sending limits), or null when there is none. */
+async function dailyLimitState(): Promise<{ limit: number; sentToday: number; reached: boolean } | null> {
+  const { dailySendLimit } = await getSettings();
+  if (!(dailySendLimit > 0)) return null;
+  const sentToday = await countSentToday();
+  return { limit: dailySendLimit, sentToday, reached: sentToday >= dailySendLimit };
+}
+
 /** /campaigns/[id] once a campaign has been queued: progress and results, in tabs (?tab=). */
 export async function CampaignReport({ campaign, state }: { campaign: Campaign; state: ReportState }) {
   const options = { hideBots: state.hideBots };
-  const [summary, lists] = await Promise.all([
+  const inProgress = campaign.status === "sending" || campaign.status === "paused";
+  const [summary, lists, dailyLimit] = await Promise.all([
     getReportSummary(campaign.id, options),
     getListNames(campaign.listIds ?? []),
+    inProgress ? dailyLimitState() : null,
   ]);
 
   const total = summary.total || campaign.totalRecipients;
   const processed = summary.sent + summary.filters.failed;
-  const inProgress = campaign.status === "sending" || campaign.status === "paused";
   const updatedAt = new Date();
 
   return (
@@ -114,6 +126,25 @@ export async function CampaignReport({ campaign, state }: { campaign: Campaign; 
               </span>
               {campaign.status === "sending" ? <AutoRefresh /> : null}
             </div>
+            {campaign.delivery === "smart" || campaign.delivery === "timezone" ? (
+              <p className="text-xs text-slate-500">
+                {campaign.delivery === "smart"
+                  ? "Smart sending: each person gets it at the hour they usually open emails, within 24 hours of the start."
+                  : "Based on time zones: each person gets it at the chosen time where they live."}
+              </p>
+            ) : null}
+            {dailyLimit && processed < total ? (
+              <p className={cn("text-xs", dailyLimit.reached ? "font-medium text-amber-700" : "text-slate-500")}>
+                {dailyLimit.reached
+                  ? `Today's limit of ${formatNumber(dailyLimit.limit)} emails is used up. The rest go out after midnight (UTC). `
+                  : `Daily limit: ${formatNumber(dailyLimit.limit)} emails a day (${formatNumber(dailyLimit.sentToday)} sent today). `}
+                <Can permission="settings">
+                  <Link href="/settings" className="underline hover:no-underline">
+                    Change the limit
+                  </Link>
+                </Can>
+              </p>
+            ) : null}
             <div
               role="progressbar"
               aria-label="Sending progress"
@@ -174,6 +205,7 @@ export async function CampaignReport({ campaign, state }: { campaign: Campaign; 
 
       {state.tab === "overview" ? <CampaignTypeResults campaign={campaign} /> : null}
       {state.tab === "overview" ? <ReportOverview campaign={campaign} state={state} summary={summary} /> : null}
+      {state.tab === "email" ? <ReportEmail campaign={campaign} lists={lists} /> : null}
       {state.tab === "recipients" ? <ReportRecipients campaign={campaign} state={state} summary={summary} /> : null}
       {state.tab === "links" ? <ReportLinks campaign={campaign} state={state} /> : null}
       {state.tab === "click-map" ? <ReportClickMap campaign={campaign} state={state} /> : null}

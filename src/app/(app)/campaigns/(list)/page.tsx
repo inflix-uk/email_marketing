@@ -20,7 +20,7 @@ import {
   type CampaignTab,
 } from "@/lib/campaigns/workspace";
 import { draftSteps } from "@/lib/campaigns/drafts";
-import { DEFAULT_TIME_ZONE, formatInTimeZone } from "@/lib/schedule";
+import { describeSchedule } from "@/lib/schedule";
 import { countRecipients, getCampaignsStats, type CampaignStats } from "@/lib/sending";
 import { formatDateTime, formatNumber, formatPercent } from "@/lib/utils";
 import { cancelSending, unscheduleCampaign } from "../actions";
@@ -53,6 +53,8 @@ type Row = {
   archived: boolean;
   scheduledAt: Date | null;
   scheduledTimeZone: string | null;
+  scheduledLocal: string | null;
+  delivery: string | null;
   startedAt: Date | null;
   completedAt: Date | null;
   updatedAt: Date;
@@ -130,6 +132,8 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Se
         archivedAt: 1,
         scheduledAt: 1,
         scheduledTimeZone: 1,
+        scheduledLocal: 1,
+        delivery: 1,
         startedAt: 1,
         completedAt: 1,
         updatedAt: 1,
@@ -154,6 +158,8 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Se
     archived: Boolean(d.archivedAt),
     scheduledAt: d.scheduledAt ?? null,
     scheduledTimeZone: d.scheduledTimeZone ?? null,
+    scheduledLocal: d.scheduledLocal ?? null,
+    delivery: d.delivery ?? null,
     startedAt: d.startedAt ?? null,
     completedAt: d.completedAt ?? null,
     updatedAt: d.updatedAt,
@@ -308,7 +314,7 @@ function CampaignRow({
       ) : null}
       <Td className="whitespace-nowrap">
         {row.status === "scheduled" && row.scheduledAt ? (
-          <span className="text-sm">{formatInTimeZone(row.scheduledAt, row.scheduledTimeZone ?? DEFAULT_TIME_ZONE)}</span>
+          <span className="text-sm">{describeSchedule({ ...row, scheduledAt: row.scheduledAt })}</span>
         ) : (
           <>
             {tab === "archived" ? <span className="mr-1 text-xs text-slate-500">{date.label}</span> : null}

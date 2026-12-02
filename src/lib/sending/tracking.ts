@@ -121,7 +121,10 @@ export async function recordOpen(sendId: string, meta: HitMeta = {}): Promise<vo
     });
   }
   if (!flags.suspectedBot) {
-    await contacts.updateOne({ _id: before.contactId }, { $set: { lastOpenedAt: now, updatedAt: now } });
+    await contacts.updateOne(
+      { _id: before.contactId },
+      { $set: { lastOpenedAt: now, updatedAt: now, ...(meta.country ? { country: meta.country } : {}) } },
+    );
   }
 }
 
@@ -178,7 +181,7 @@ export async function recordClick(sendId: string, url: string, meta: HitMeta = {
   if (!bot) {
     await contacts.updateOne(
       { _id: send.contactId },
-      { $set: { lastClickedAt: now, lastOpenedAt: now, updatedAt: now } },
+      { $set: { lastClickedAt: now, lastOpenedAt: now, updatedAt: now, ...(meta.country ? { country: meta.country } : {}) } },
     );
   }
 }

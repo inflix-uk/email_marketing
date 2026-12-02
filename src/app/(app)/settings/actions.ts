@@ -11,8 +11,8 @@ import { getSettings, updateSettings, type SmtpSettings } from "@/lib/settings";
 import { isValidEmail, normalizeEmail } from "@/lib/utils";
 
 // Each form saves only the fields it shows: updateSettings() $sets just the
-// keys it is given, so settings that are no longer on the page (reply-to,
-// sending speed, daily limit, bounce pause) keep their stored values.
+// keys it is given, so settings that are no longer on the page (bounce pause)
+// keep their stored values.
 
 export interface SettingsFormState {
   ok?: string;
@@ -199,6 +199,42 @@ export async function saveSender(_prev: SettingsFormState, formData: FormData): 
   await updateSettings({ ...rest, replyTo: replyTo === rest.fromEmail ? "" : replyTo });
   await audit(session, "settings.sender", { type: "settings", id: "app", details: parsed.data });
   return saved();
+}
+
+// ---------------------------------------------------------------------------
+// Sending limits (emails per day / per second)
+// ---------------------------------------------------------------------------
+
+const MAX_SEND_RATE = 50;
+
+const limitsSchema = z.object({
+  // Empty or 0 = no daily limit.
+  dailySendLimit: z
+    .string()
+    .trim()
+    .refine((v) => v === "" || /^\d{1,9}$/.test(v), "Enter a whole number, or leave it empty for no limit")
+    .transform((v) => (v === "" ? 0 : Number(v))),
+  sendRatePerSecond: z
+    .string()
+    .trim()
+    .refine(
+      (v) => /^\d{1,3}$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_SEND_RATE,
+      `Enter a number from 1 to ${MAX_SEND_RATE}`,
+    )
+    .transform(Number),
+});
+
+export async function saveSendingLimits(_prev: SettingsFormState, formData: FormData): Promise<SettingsFormState> {
+  const session = await requirePermission("settings");
+  const parsed = limitsSchema.safeParse(fields(formData));
+  if (!parsed.success) return invalid(parsed.error);
+  await updateSettings(parsed.data);
+  await audit(session, "settings.limits", { type: "settings", id: "app", details: parsed.data });
+  return saved(
+    parsed.data.dailySendLimit > 0
+      ? `Saved. At most ${parsed.data.dailySendLimit.toLocaleString("en-GB")} emails a day.`
+      : "Saved. No daily limit: campaigns go out in one go.",
+  );
 }
 
 // ---------------------------------------------------------------------------

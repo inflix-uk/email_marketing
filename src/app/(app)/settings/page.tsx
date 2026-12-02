@@ -5,8 +5,10 @@ import { Badge, Card, CardBody, CardHeader, PageHeader } from "@/components/ui/l
 import { collections } from "@/db";
 import { listTeam, requireSession } from "@/lib/auth";
 import { can, ROLE_LABELS } from "@/lib/permissions";
+import { countSentToday } from "@/lib/sending";
 import { getSettings, isDevMailer } from "@/lib/settings";
-import { AccountForm, EmailSendingForm, SenderForm } from "./forms";
+import { formatNumber } from "@/lib/utils";
+import { AccountForm, EmailSendingForm, SenderForm, SendingLimitsForm } from "./forms";
 
 export const metadata: Metadata = { title: "Settings" };
 
@@ -32,11 +34,12 @@ function Dot({ className }: { className: string }) {
 export default async function SettingsPage() {
   const session = await requireSession();
   const { settings: settingsCollection } = await collections();
-  const [settings, stored, team, origin] = await Promise.all([
+  const [settings, stored, team, origin, sentToday] = await Promise.all([
     getSettings(),
     settingsCollection.findOne({ _id: "app" }, { projection: { appUrl: 1 } }),
     listTeam(),
     requestOrigin(),
+    countSentToday(),
   ]);
   const { smtp } = settings;
   const notSetUp = isDevMailer(settings);
@@ -94,6 +97,28 @@ export default async function SettingsPage() {
                     hasPassword: Boolean(smtp.host && smtp.pass),
                   }}
                   testTo={/@example\.(com|org|net)$/i.test(session.email) ? "" : session.email}
+                />
+              </CardBody>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title="Sending limits"
+                description={
+                  settings.dailySendLimit > 0 ? (
+                    <>
+                      <Dot className={sentToday >= settings.dailySendLimit ? "bg-amber-500" : "bg-emerald-500"} />
+                      {formatNumber(sentToday)} of {formatNumber(settings.dailySendLimit)} sent today
+                      {sentToday >= settings.dailySendLimit ? " - the rest go out after midnight (UTC)" : ""}
+                    </>
+                  ) : (
+                    `${formatNumber(sentToday)} sent today · no daily limit`
+                  )
+                }
+              />
+              <CardBody>
+                <SendingLimitsForm
+                  initial={{ dailySendLimit: settings.dailySendLimit, sendRatePerSecond: settings.sendRatePerSecond }}
                 />
               </CardBody>
             </Card>

@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Alert, Input, Select, Textarea } from "@/components/ui/form";
 import { PersonalisationExample, PersonalisationFields, PersonaliseSelect } from "@/components/personalise-select";
 import { Card } from "@/components/ui/layout";
-import type { CampaignFormat } from "@/db/schema";
+import type { CampaignDelivery, CampaignFormat } from "@/db/schema";
 import { newTemplateHrefForCampaign, templateHrefForCampaign, worthAutosaving } from "@/lib/campaigns/drafts";
 import { personalisationExample } from "@/lib/personalisation";
 import { htmlToPlainText, isTextVersionStale } from "@/lib/plain-text";
@@ -66,6 +66,8 @@ export interface ComposeInitial {
   /** Wall-clock send time + timezone when scheduled. */
   scheduledLocal: string | null;
   scheduledTimeZone: string | null;
+  /** How a scheduled campaign goes out over time (missing = everyone at once). */
+  delivery?: CampaignDelivery;
 }
 
 /** The whole campaign on one screen: subject, design, lists, then send. */
@@ -105,8 +107,11 @@ export function ComposeForm({
   const [showSchedule, setShowSchedule] = useState(Boolean(initial.scheduledLocal));
   const [when, setWhen] = useState(initial.scheduledLocal ?? "");
   const [timeZone, setTimeZone] = useState(initial.scheduledTimeZone ?? DEFAULT_TIME_ZONE);
+  const [delivery, setDelivery] = useState<CampaignDelivery>(initial.delivery ?? "standard");
+  const [sendNowDelivery, setSendNowDelivery] = useState<"standard" | "smart">("standard");
   const [clientError, setClientError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLDialogElement>(null);
+  const scheduleRef = useRef<HTMLDivElement>(null);
   // Blocks a second submit before React re-renders with `pending` (double click on Send).
   const inFlight = useRef(false);
   useEffect(() => {
@@ -257,6 +262,13 @@ export function ComposeForm({
     const next = checked ? [...listIds, id] : listIds.filter((other) => other !== id);
     setListIds(next);
     refreshCount(next);
+  }
+
+  /** From the "Send now?" dialog: pick a start time instead. */
+  function openSchedule() {
+    confirmRef.current?.close();
+    setShowSchedule(true);
+    requestAnimationFrame(() => scheduleRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
   }
 
   function openConfirm() {
@@ -604,8 +616,14 @@ export function ComposeForm({
             <Button type="submit" name="intent" value="save" variant="secondary" disabled={pending}>
               {busy("save") ? "Saving..." : "Save draft"}
             </Button>
-            <Button type="button" variant="ghost" disabled={pending} onClick={() => setShowSchedule((v) => !v)}>
-              {initial.scheduledLocal ? "Change time" : "Schedule"}
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={pending}
+              aria-expanded={showSchedule}
+              onClick={() => setShowSchedule((v) => !v)}
+            >
+              {initial.scheduledLocal ? "Change time" : "Send later"}
             </Button>
             {autosave ? <AutosaveIndicator status={autoStatus} /> : null}
             <span className="ml-auto flex items-center gap-2">
@@ -619,7 +637,35 @@ export function ComposeForm({
           </div>
 
           {showSchedule ? (
-            <div className="space-y-1.5">
+            <div ref={scheduleRef} className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+              <p className="text-sm font-medium text-slate-900">Pick when it starts</p>
+              <fieldset className="grid gap-2 sm:grid-cols-3">
+                <legend className="sr-only">How it goes out</legend>
+                <DeliveryChoice
+                  name="delivery"
+                  value="standard"
+                  checked={delivery === "standard"}
+                  onChange={setDelivery}
+                  title="At this time"
+                  description="Everyone gets it at the time below."
+                />
+                <DeliveryChoice
+                  name="delivery"
+                  value="timezone"
+                  checked={delivery === "timezone"}
+                  onChange={setDelivery}
+                  title="Based on time zones"
+                  description="At this time where each person lives. If their time has already passed, they get it straight away."
+                />
+                <DeliveryChoice
+                  name="delivery"
+                  value="smart"
+                  checked={delivery === "smart"}
+                  onChange={setDelivery}
+                  title="Smart sending"
+                  description="Starts at this time and goes out over 24 hours, when each person usually opens emails."
+                />
+              </fieldset>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="w-56">
                   <Input
@@ -663,7 +709,38 @@ export function ComposeForm({
             <p className="text-sm text-slate-600">
               Only subscribed contacts get it. This can&apos;t be undone.
             </p>
-            <div className="flex justify-end gap-2">
+            {data.dailyLimit && listIds.length && !counting && recipients > data.dailyLimit.leftToday ? (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 ring-1 ring-amber-200">
+                Your daily limit is {data.dailyLimit.limit.toLocaleString("en-GB")} emails
+                {data.dailyLimit.leftToday > 0
+                  ? `, so ${data.dailyLimit.leftToday.toLocaleString("en-GB")} go out today and the rest over the next days.`
+                  : " and it is used up today, so sending starts after midnight (UTC)."}{" "}
+                You can change it in Settings.
+              </p>
+            ) : null}
+            <fieldset className="space-y-2">
+              <legend className="sr-only">How it goes out</legend>
+              <DeliveryChoice
+                name="sendNowDelivery"
+                value="standard"
+                checked={sendNowDelivery === "standard"}
+                onChange={(v) => setSendNowDelivery(v === "smart" ? "smart" : "standard")}
+                title="Send now"
+                description="Everyone gets it straight away."
+              />
+              <DeliveryChoice
+                name="sendNowDelivery"
+                value="smart"
+                checked={sendNowDelivery === "smart"}
+                onChange={(v) => setSendNowDelivery(v === "smart" ? "smart" : "standard")}
+                title="Smart sending"
+                description="Goes out over the next 24 hours, when each person usually opens emails."
+              />
+            </fieldset>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="ghost" className="mr-auto" onClick={openSchedule}>
+                Send later instead
+              </Button>
               <Button type="button" variant="secondary" autoFocus onClick={() => confirmRef.current?.close()}>
                 Cancel
               </Button>
@@ -694,6 +771,45 @@ export function ComposeForm({
         </Card>
       </aside>
     </form>
+  );
+}
+
+/** One option of "how it goes out": a radio with a title and a short explanation. */
+function DeliveryChoice({
+  name,
+  value,
+  checked,
+  onChange,
+  title,
+  description,
+}: {
+  name: string;
+  value: CampaignDelivery;
+  checked: boolean;
+  onChange: (value: CampaignDelivery) => void;
+  title: string;
+  description: string;
+}) {
+  return (
+    <label
+      className={cn(
+        "flex cursor-pointer gap-2.5 rounded-md bg-white p-3 text-sm ring-1 ring-inset",
+        checked ? "ring-2 ring-indigo-600" : "ring-slate-200 hover:ring-slate-300",
+      )}
+    >
+      <input
+        type="radio"
+        name={name}
+        value={value}
+        checked={checked}
+        onChange={() => onChange(value)}
+        className="mt-0.5 h-4 w-4 border-slate-300 text-indigo-600 focus:ring-indigo-600"
+      />
+      <span>
+        <span className="block font-medium text-slate-900">{title}</span>
+        <span className="block text-xs text-slate-500">{description}</span>
+      </span>
+    </label>
   );
 }
 

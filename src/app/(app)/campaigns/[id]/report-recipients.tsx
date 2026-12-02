@@ -24,9 +24,8 @@ import {
 } from "@/lib/reports/campaign";
 import { formatUkDateTime } from "@/lib/reports/time-buckets";
 import { cn, formatNumber } from "@/lib/utils";
-import { Can } from "@/components/role-context";
-import { DownloadLink } from "../_components/download-link";
-import { FilterTabs } from "../_components/filter-tabs";
+import { getListOptions } from "@/lib/contacts/queries";
+import { RecipientsToolbar } from "./recipients-toolbar";
 import { Pagination } from "../_components/pagination";
 import { isTextOnly, reportHref, type ReportState } from "./report-state";
 
@@ -40,7 +39,7 @@ export async function ReportRecipients({
   summary: ReportSummary;
 }) {
   const options = { hideBots: state.hideBots };
-  const [result, timeline] = await Promise.all([
+  const [result, timeline, lists] = await Promise.all([
     getReportRecipients(
       campaign.id,
       { filter: state.filter, search: state.search, page: state.page },
@@ -49,15 +48,11 @@ export async function ReportRecipients({
     state.sendId
       ? getRecipientTimeline(campaign.id, state.sendId, options)
       : Promise.resolve(null),
+    getListOptions(),
   ]);
   const textOnly = isTextOnly(campaign);
-  const filters = REPORT_FILTERS.filter(
-    (f) =>
-      f === "all" ||
-      f === state.filter ||
-      (summary.filters[f] > 0 &&
-        !(textOnly && (f === "opened" || f === "not_opened"))),
-  );
+  // Every group is listed (with its count), like a mail tool's "Please select".
+  const filters = REPORT_FILTERS.filter((f) => !(textOnly && (f === "opened" || f === "not_opened")));
 
   const exportQs = new URLSearchParams();
   if (state.filter !== "all") exportQs.set("filter", state.filter);
@@ -123,9 +118,24 @@ export async function ReportRecipients({
 
       <Card className="overflow-hidden">
         <CardHeader
-          title="Recipients"
+          title="Subscriber activity"
           actions={
             <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <RecipientsToolbar
+                campaignId={campaign.id}
+                groups={filters.map((f) => ({
+                  value: f,
+                  label: REPORT_FILTER_LABELS[f],
+                  count: summary.filters[f],
+                  href: reportHref(state, { filter: f, page: 1, sendId: null }),
+                }))}
+                current={state.filter}
+                search={state.search}
+                hideBots={state.hideBots}
+                exportHref={exportHref}
+                lists={lists}
+                total={result.total}
+              />
               <form
                 action={`/campaigns/${campaign.id}`}
                 className="flex items-center gap-2"
@@ -147,24 +157,8 @@ export async function ReportRecipients({
                   className="h-8 w-56"
                 />
               </form>
-              {result.total > 0 ? (
-                <Can permission="export">
-                  <DownloadLink href={exportHref}>Export CSV</DownloadLink>
-                </Can>
-              ) : null}
             </div>
           }
-        />
-        <FilterTabs
-          label="Filter recipients"
-          className="px-3"
-          preserveScroll
-          tabs={filters.map((f) => ({
-            label: REPORT_FILTER_LABELS[f],
-            href: reportHref(state, { filter: f, page: 1, sendId: null }),
-            active: f === state.filter,
-            count: summary.filters[f],
-          }))}
         />
         {result.rows.length === 0 ? (
           <div className="p-6">

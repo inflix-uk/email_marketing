@@ -6,11 +6,13 @@
 
 import type { Filter } from "mongodb";
 import { collections, isDuplicateKeyError } from "@/db";
-import { newId, type CampaignDoc, type CampaignStatus, type SendDoc } from "@/db/schema";
+import { newId, type CampaignDoc, type CampaignStatus, type ContactDoc, type SendDoc } from "@/db/schema";
 import { campaignTypeProblems, campaignTypeStartFields, createTypeAllocator } from "@/lib/campaign-types/hooks";
+import { DEFAULT_TIME_ZONE } from "@/lib/schedule";
 import { getSettings } from "@/lib/settings";
 import { isValidEmail } from "@/lib/utils";
 import { abHoldbackMs, createAbAssigner, hasAbTest } from "./ab";
+import { contactTimeZone, lastSeenCountries, parseDelivery, smartSendTime, timezoneSendTime, usualOpenHours } from "./delivery";
 import { CampaignError } from "./errors";
 import { audienceRecipientsFilter, countRecipients } from "./recipients";
 import { senderFromSettings } from "./sender";
@@ -136,7 +138,18 @@ export async function queueCampaign(campaignId: string): Promise<{ queued: numbe
     { $set: { queueLockedAt: lockedAt, updatedAt: lockedAt } },
     {
       returnDocument: "after",
-      projection: { listIds: 1, segmentIds: 1, abTest: 1, type: 1, variantTest: 1, resend: 1, rss: 1 },
+      projection: {
+        listIds: 1,
+        segmentIds: 1,
+        abTest: 1,
+        type: 1,
+        variantTest: 1,
+        resend: 1,
+        rss: 1,
+        delivery: 1,
+        scheduledLocal: 1,
+        scheduledTimeZone: 1,
+      },
     },
   );
   if (!claimed) {
@@ -182,12 +195,34 @@ export async function queueCampaign(campaignId: string): Promise<{ queued: numbe
       : null;
     const afterTest = abTest ? new Date(now.getTime() + abHoldbackMs(abTest)) : now;
     const typeAllocator = createTypeAllocator(campaignId, claimed);
-    const cursor = contacts.find(audience, { projection: { _id: 1, email: 1 } }).batchSize(INSERT_CHUNK);
+    // Delivery over time (./delivery): only for plain campaigns - A/B tests time their own sends.
+    let delivery = abTest || typeAllocator ? "standard" : parseDelivery(claimed.delivery);
+    if (delivery === "timezone" && !claimed.scheduledLocal) delivery = "standard";
+    const homeZone = claimed.scheduledTimeZone ?? DEFAULT_TIME_ZONE;
+    const cursor = contacts
+      .find(audience, { projection: { _id: 1, email: 1, fields: 1, country: 1 } })
+      .batchSize(INSERT_CHUNK);
     let chunk: SendDoc[] = [];
+    let hints: Pick<ContactDoc, "fields" | "country">[] = [];
+    const timeChunk = async () => {
+      if (delivery === "smart") {
+        const hours = await usualOpenHours(chunk.map((s) => s.contactId));
+        for (const send of chunk) send.nextAttemptAt = smartSendTime(now, hours.get(send.contactId), send.contactId);
+      } else if (delivery === "timezone" && claimed.scheduledLocal) {
+        const unknown = chunk.filter((_, i) => !hints[i].country && !hints[i].fields?.country).map((s) => s.contactId);
+        const seen = await lastSeenCountries(unknown);
+        chunk.forEach((send, i) => {
+          const zone = contactTimeZone({ fields: hints[i].fields, country: hints[i].country ?? seen.get(send.contactId) }, homeZone);
+          send.nextAttemptAt = timezoneSendTime(claimed.scheduledLocal as string, zone, now);
+        });
+      }
+    };
     const flush = async () => {
       if (chunk.length === 0) return;
+      if (delivery !== "standard") await timeChunk();
       await insertIgnoringDuplicates(sends, chunk);
       chunk = [];
+      hints = [];
       if (!(await holdsLock())) throw LOST;
     };
     try {
@@ -203,6 +238,7 @@ export async function queueCampaign(campaignId: string): Promise<{ queued: numbe
           if (allocation.nextAttemptAt) send.nextAttemptAt = allocation.nextAttemptAt;
         }
         chunk.push(send);
+        hints.push({ fields: contact.fields, country: contact.country });
         if (chunk.length >= INSERT_CHUNK) await flush();
       }
       await flush();

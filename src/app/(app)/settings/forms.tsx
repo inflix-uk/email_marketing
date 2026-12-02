@@ -3,7 +3,7 @@
 import { startTransition, useActionState, useState, type ChangeEvent, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
-import { saveAccount, saveEmailSending, saveSender, type SettingsFormState } from "./actions";
+import { saveAccount, saveEmailSending, saveSender, saveSendingLimits, type SettingsFormState } from "./actions";
 import { detectProvider, PROVIDERS } from "./providers";
 import { PasswordInput } from "@/components/ui/password-input";
 
@@ -274,6 +274,54 @@ export function SenderForm({
             placeholder="https://mail.yourdomain.com"
             spellCheck={false}
             className="font-mono"
+            required
+          />
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button type="submit" disabled={pending}>
+          {pending ? "Saving..." : "Save"}
+        </Button>
+        <Result state={state} pending={pending} />
+      </div>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sending limits
+// ---------------------------------------------------------------------------
+
+export function SendingLimitsForm({ initial }: { initial: { dailySendLimit: number; sendRatePerSecond: number } }) {
+  const { state, pending, onSubmit, errors } = useSettingsForm(saveSendingLimits);
+  return (
+    <form onSubmit={onSubmit} className="space-y-4">
+      <div key={state.savedAt ?? 0} className="grid gap-4 sm:grid-cols-2">
+        <Field
+          label="Emails per day"
+          htmlFor="daily-send-limit"
+          error={errors.dailySendLimit}
+          hint="Leave empty for no limit. Above the limit, the rest wait for the next day (from midnight UTC)."
+        >
+          <Input
+            id="daily-send-limit"
+            name="dailySendLimit"
+            inputMode="numeric"
+            defaultValue={initial.dailySendLimit > 0 ? String(initial.dailySendLimit) : ""}
+            placeholder="No limit"
+          />
+        </Field>
+        <Field
+          label="Emails per second"
+          htmlFor="send-rate"
+          error={errors.sendRatePerSecond}
+          hint="How fast emails go out. Check your email provider's limit."
+        >
+          <Input
+            id="send-rate"
+            name="sendRatePerSecond"
+            inputMode="numeric"
+            defaultValue={String(initial.sendRatePerSecond)}
             required
           />
         </Field>

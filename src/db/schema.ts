@@ -17,6 +17,10 @@ export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
 export const CAMPAIGN_FORMATS = ["html", "text"] as const;
 export type CampaignFormat = (typeof CAMPAIGN_FORMATS)[number];
 
+/** How a campaign is delivered over time - see src/lib/sending/delivery.ts. Missing = "standard". */
+export const CAMPAIGN_DELIVERIES = ["standard", "timezone", "smart"] as const;
+export type CampaignDelivery = (typeof CAMPAIGN_DELIVERIES)[number];
+
 export const SEND_STATUSES = ["queued", "sending", "sent", "failed", "skipped"] as const;
 export type SendStatus = (typeof SEND_STATUSES)[number];
 
@@ -50,6 +54,8 @@ export interface ContactDoc {
   /** Set when a hard bounce / spam complaint changed the status. */
   bouncedAt?: Date | null;
   bounceReason?: string | null;
+  /** Country code seen on their latest open/click (for "send in each person's time zone"). */
+  country?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -275,6 +281,12 @@ export interface CampaignDoc {
   scheduledLocal?: string | null;
   /** IANA timezone of scheduledLocal, e.g. "Europe/London". */
   scheduledTimeZone?: string | null;
+  /**
+   * "standard" (missing): everyone at once. "timezone": scheduledLocal in each
+   * person's own time zone (scheduledAt is then the earliest start anywhere).
+   * "smart": over 24 hours, each person at their usual open hour.
+   */
+  delivery?: CampaignDelivery;
   startedAt: Date | null;
   completedAt: Date | null;
   /** Number of sends created when the campaign was queued. */

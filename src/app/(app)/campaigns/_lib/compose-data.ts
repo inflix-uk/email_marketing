@@ -1,7 +1,7 @@
 import { collections } from "@/db";
 import { fromDoc, type Campaign } from "@/db/schema";
 import { listTimeZones } from "@/lib/schedule";
-import { countRecipients } from "@/lib/sending";
+import { countRecipients, countSentToday } from "@/lib/sending";
 import { getSettings } from "@/lib/settings";
 import { STARTER_TEMPLATES } from "@/lib/starter-templates";
 import { contactFieldKeys } from "@/lib/contacts/queries";
@@ -34,6 +34,8 @@ export interface ComposeData {
   timeZones: string[];
   /** Custom contact fields offered in "Insert personalisation" (e.g. country). */
   fieldKeys: string[];
+  /** Daily send limit from Settings (null = no limit), to warn before sending. */
+  dailyLimit: { limit: number; leftToday: number } | null;
 }
 
 /** Saved templates offered in the picker (most recently edited first). */
@@ -101,6 +103,10 @@ export async function getComposeData(campaign?: Campaign, requestedTemplateId?: 
   const known = new Set(lists.map((l) => l.id));
   const initialListIds = (campaign?.listIds ?? []).filter((id) => known.has(id));
   const initialRecipients = initialListIds.length ? await countRecipients(initialListIds) : 0;
+  const dailyLimit =
+    settings.dailySendLimit > 0
+      ? { limit: settings.dailySendLimit, leftToday: Math.max(0, settings.dailySendLimit - (await countSentToday())) }
+      : null;
 
   return {
     designs,
@@ -112,5 +118,6 @@ export async function getComposeData(campaign?: Campaign, requestedTemplateId?: 
     defaultReplyTo: settings.replyTo,
     timeZones: listTimeZones(),
     fieldKeys,
+    dailyLimit,
   };
 }

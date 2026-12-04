@@ -15,7 +15,9 @@ import { formatNumber } from "@/lib/utils";
 import { ClickableRow } from "../../contacts/_components/clickable-row";
 import { ConfirmDelete } from "../../contacts/_components/confirm-delete";
 import { Pagination } from "../../contacts/_components/pagination";
-import { addEmailsAction, deleteListAction, removeMemberAction, updateListAction } from "../actions";
+import { addEmailsAction, deleteListAction, generateApiKeyAction, removeMemberAction, revokeApiKeyAction, updateListAction } from "../actions";
+import { listApiKeys } from "@/lib/api/keys";
+import { ApiKeyCard } from "./api-key-card";
 import { ListForm } from "../list-form";
 import { AddEmailsForm } from "./add-emails-form";
 import { WebsiteSignup } from "./website-signup";
@@ -38,13 +40,15 @@ export default async function ListPage({ params, searchParams }: Props) {
 
   const list = await getList(id);
   if (!list) notFound();
-  const [stats, members, signupForm, settings, session] = await Promise.all([
+  const [stats, members, signupForm, settings, session, apiKeys] = await Promise.all([
     getListStats(id),
     findListMembers(id, q, parsePage(query.page)),
     findListSignupForm(id),
     getSettings(),
     requireSession(),
+    listApiKeys(),
   ]);
+  const canManageKeys = can(session.role, "settings");
 
   return (
     <>
@@ -59,7 +63,7 @@ export default async function ListPage({ params, searchParams }: Props) {
       />
 
       {/* Wide screens: members on the left, the small forms on the right. Phones: "Add people" first. */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_auto_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_auto_auto_1fr]">
         <Card className="lg:col-start-2 lg:row-start-1">
           <CardHeader title="Add people" />
           <CardBody className="space-y-3">
@@ -73,7 +77,7 @@ export default async function ListPage({ params, searchParams }: Props) {
           </CardBody>
         </Card>
 
-        <Card className="self-start lg:col-start-1 lg:row-span-3 lg:row-start-1">
+        <Card className="self-start lg:col-start-1 lg:row-span-4 lg:row-start-1">
           {stats.total > 0 ? (
             <div className="border-b border-slate-200 px-4 py-3">
               <Form action={`/lists/${id}`} role="search" className="flex gap-2">
@@ -169,7 +173,16 @@ export default async function ListPage({ params, searchParams }: Props) {
           className="self-start lg:col-start-2 lg:row-start-2"
         />
 
-        <Card className="self-start lg:col-start-2 lg:row-start-3">
+        <ApiKeyCard
+          listId={id}
+          keys={canManageKeys ? apiKeys : []}
+          canManage={canManageKeys}
+          generate={generateApiKeyAction.bind(null, id)}
+          revoke={revokeApiKeyAction.bind(null, id)}
+          className="self-start lg:col-start-2 lg:row-start-3"
+        />
+
+        <Card className="self-start lg:col-start-2 lg:row-start-4">
           <CardBody className="space-y-4">
             <ListForm
               action={updateListAction.bind(null, id)}

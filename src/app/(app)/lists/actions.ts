@@ -7,6 +7,7 @@ import { addEmailsToList, createList, deleteList, removeListMember, updateList, 
 import { getList } from "@/lib/contacts/queries";
 import { listInputSchema, parseEmailList } from "@/lib/contacts/validation";
 import { audit } from "@/lib/audit";
+import { createApiKey, revokeApiKey } from "@/lib/api/keys";
 import { ensureListSignupForm, setListSignupActive } from "@/lib/forms/list-signup";
 
 export interface ListFormState {
@@ -125,5 +126,33 @@ export async function setSignupActiveAction(listId: string, formId: string, acti
   const session = await requirePermission("edit");
   await setListSignupActive(formId, active);
   await audit(session, active ? "list.signup_resume" : "list.signup_pause", { type: "list", id: listId, details: { formId } });
+  revalidateLists(listId);
+}
+
+// --- API keys (connect another app, e.g. the Zextons website) -----------------
+
+export interface ApiKeyState {
+  /** The new key. Shown once; only its hash is stored. */
+  key?: string;
+  error?: string;
+}
+
+/** Create an API key for adding people to this list from another app. Admins only. */
+export async function generateApiKeyAction(listId: string): Promise<ApiKeyState> {
+  const session = await requirePermission("settings");
+  const list = await getList(listId);
+  if (!list) return { error: "This list no longer exists." };
+  const { id, key } = await createApiKey(`Website sign-ups - ${list.name}`.slice(0, 100));
+  await audit(session, "api_key.create", { type: "list", id: list.id, details: { keyId: id } });
+  revalidateLists(list.id);
+  return { key };
+}
+
+/** Delete an API key: the app using it can no longer add people. Admins only. */
+export async function revokeApiKeyAction(listId: string, keyId: string): Promise<void> {
+  const session = await requirePermission("settings");
+  if (await revokeApiKey(keyId)) {
+    await audit(session, "api_key.revoke", { type: "list", id: listId, details: { keyId } });
+  }
   revalidateLists(listId);
 }

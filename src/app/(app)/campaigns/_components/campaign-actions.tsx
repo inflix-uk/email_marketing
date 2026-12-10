@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { startTransition, useActionState, useEffect, useId, useRef, useState } from "react";
 import { Button, SubmitButton } from "@/components/ui/button";
 import { Alert, Input } from "@/components/ui/form";
@@ -164,7 +165,7 @@ export function CampaignMoreMenu({
       <Button ref={buttonRef} type="button" variant="ghost" size="sm" className="relative z-10" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
         More
       </Button>
-      {open ? (
+      {open ? createPortal(
         <div
           ref={menuRef}
           role="menu"
@@ -262,7 +263,8 @@ export function CampaignMoreMenu({
               </div>
             </form>
           ) : null}
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </>
   );

@@ -374,6 +374,7 @@ function CampaignRow({
             <CampaignMoreMenu
               campaignId={row.id}
               name={title || "Untitled campaign"}
+              status={row.status}
               archived={row.archived}
               canArchive={ARCHIVABLE_STATUSES.includes(row.status)}
               canDelete={row.status === "draft" || row.status === "sent" || row.status === "cancelled"}

@@ -12,7 +12,7 @@ import { can } from "@/lib/permissions";
 import { createList } from "@/lib/contacts/mutations";
 import { contentFingerprint } from "@/lib/plain-text";
 import { parseReportFilter } from "@/lib/reports/campaign";
-import { copyRecipientsToList } from "@/lib/reports/recipients-to-list";
+import { copyNewSubscribersToList, copyRecipientsToList } from "@/lib/reports/recipients-to-list";
 import { checkSchedule } from "@/lib/schedule";
 import { parseCampaignTypeFields, runCampaignTypeIntent } from "@/lib/campaign-types/form";
 import { getSettings } from "@/lib/settings";
@@ -617,6 +617,65 @@ export async function duplicateCampaign(campaignId: string): Promise<ActionState
 
   revalidateCampaigns();
   redirect(`/campaigns/${copy._id}`);
+}
+
+/** "Rename" in the row's More menu: changes the campaign's internal name only. */
+export async function renameCampaign(campaignId: string, _prev: ActionState, formData: FormData): Promise<ActionState> {
+  await requirePermission("edit");
+  const id = idSchema.safeParse(campaignId);
+  if (!id.success) return NOT_FOUND;
+  const name = text(formData, "name").slice(0, 200);
+  if (!name) return { error: "Type a name." };
+  const { campaigns } = await collections();
+  const result = await campaigns.updateOne({ _id: id.data }, { $set: { name, updatedAt: new Date() } });
+  if (result.matchedCount === 0) return NOT_FOUND;
+  revalidateCampaigns();
+  revalidatePath(`/campaigns/${id.data}`);
+  return { ok: true, message: "Renamed." };
+}
+
+/**
+ * "Resend to non openers" / "Resend to new subscribers": puts those people on a
+ * new list and opens a draft copy of the campaign aimed at that list, ready to
+ * check and send. Only subscribed contacts are ever emailed, as always.
+ */
+export async function resendCampaign(campaignId: string, audience: "not_opened" | "new"): Promise<ActionState> {
+  const session = await requirePermission("edit");
+  const source = await findCampaign(campaignId);
+  if (!source) return NOT_FOUND;
+  if (source.status !== "sent") return { error: "Only sent campaigns can be resent." };
+  if (audience === "not_opened" && source.format === "text") {
+    return { error: "Opens aren't tracked for plain-text emails, so there are no non-openers to pick." };
+  }
+
+  const label = audience === "new" ? "new subscribers" : "non openers";
+  const baseName = (source.name || displaySubjectText(source.subject) || "Campaign").slice(0, 150);
+  const listName = `${baseName} - ${label}`;
+  const listId = await createList({ name: listName, description: `Made by "Resend to ${label}".` });
+  const added =
+    audience === "new"
+      ? await copyNewSubscribersToList(source.id, await existingListIds(source.listIds ?? []), listId)
+      : await copyRecipientsToList(source.id, "not_opened", "", { hideBots: false }, listId);
+
+  const { campaigns, lists } = await collections();
+  if (added === 0) {
+    await lists.deleteOne({ _id: listId });
+    return { error: audience === "new" ? "No new subscribers since this was sent." : "Everyone opened this email." };
+  }
+
+  const copy = await copyOf(source, new Date());
+  copy.name = `${baseName} (resend to ${label})`.slice(0, 200);
+  copy.listIds = [listId];
+  await campaigns.insertOne(copy);
+  await audit(session, "campaign.resend", { type: "campaign", id: source.id, details: { audience, listId, people: added, draftId: copy._id } });
+
+  revalidateCampaigns();
+  revalidatePath("/lists");
+  redirect(`/campaigns/${copy._id}`);
+}
+
+function displaySubjectText(subject: string): string {
+  return subject.replace(/\{\{[^}]*\}\}/g, "").trim();
 }
 
 // --- Archive / folders (single and bulk) ------------------------------------------

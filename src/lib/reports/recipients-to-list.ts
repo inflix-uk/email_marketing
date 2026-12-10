@@ -41,3 +41,40 @@ export async function copyRecipientsToList(
   }
   return added;
 }
+
+/**
+ * "Resend to new subscribers": subscribed contacts on any of `sourceListIds`
+ * who were never sent this campaign. Adds them to `listId`; returns how many.
+ */
+export async function copyNewSubscribersToList(campaignId: string, sourceListIds: string[], listId: string): Promise<number> {
+  if (sourceListIds.length === 0) return 0;
+  const { sends, contacts } = await collections();
+  const cursor = contacts
+    .find({ listIds: { $in: sourceListIds }, status: "subscribed" }, { projection: { _id: 1 } })
+    .batchSize(CHUNK);
+  let added = 0;
+  let ids: string[] = [];
+  const flush = async () => {
+    if (ids.length === 0) return;
+    const already = await sends.distinct("contactId", { campaignId, contactId: { $in: ids } });
+    const sent = new Set(already);
+    const fresh = ids.filter((id) => !sent.has(id));
+    ids = [];
+    if (fresh.length === 0) return;
+    const res = await contacts.updateMany(
+      { _id: { $in: fresh }, listIds: { $ne: listId } },
+      { $addToSet: { listIds: listId }, $set: { updatedAt: new Date() } },
+    );
+    added += res.modifiedCount;
+  };
+  try {
+    for await (const contact of cursor) {
+      ids.push(contact._id);
+      if (ids.length >= CHUNK) await flush();
+    }
+    await flush();
+  } finally {
+    await cursor.close().catch(() => {});
+  }
+  return added;
+}

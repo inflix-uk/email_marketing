@@ -38,7 +38,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 
   return (
     <Suspense fallback={<CampaignSkeleton />}>
-      <CampaignReport campaign={campaign} state={parseReportState(campaign.id, query)} />
+      <CampaignReport campaign={campaign} state={parseReportState(campaign.id, query)} autoPrint={firstParam(query.print) === "1"} />
     </Suspense>
   );
 }

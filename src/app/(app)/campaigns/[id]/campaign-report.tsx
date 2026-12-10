@@ -15,7 +15,7 @@ import { CampaignTypeResults } from "../_components/type-results";
 import { displaySubject } from "../_lib/display";
 import { getListNames } from "../_lib/queries";
 import { AutoRefresh } from "./auto-refresh";
-import { PrintButton } from "./print-button";
+import { AutoPrint, PrintButton } from "./print-button";
 import { ReportClickMap } from "./report-click-map";
 import { ReportDevices } from "./report-devices";
 import { ReportEmail } from "./report-email";
@@ -33,7 +33,7 @@ async function dailyLimitState(): Promise<{ limit: number; sentToday: number; re
 }
 
 /** /campaigns/[id] once a campaign has been queued: progress and results, in tabs (?tab=). */
-export async function CampaignReport({ campaign, state }: { campaign: Campaign; state: ReportState }) {
+export async function CampaignReport({ campaign, state, autoPrint = false }: { campaign: Campaign; state: ReportState; autoPrint?: boolean }) {
   const options = { hideBots: state.hideBots };
   const inProgress = campaign.status === "sending" || campaign.status === "paused";
   const [summary, lists, dailyLimit] = await Promise.all([
@@ -48,6 +48,7 @@ export async function CampaignReport({ campaign, state }: { campaign: Campaign; 
 
   return (
     <div data-print-report>
+      {autoPrint ? <AutoPrint /> : null}
       <PageHeader
         back={
           <Link href="/campaigns" className="font-medium text-slate-500 hover:text-slate-700 print:hidden">

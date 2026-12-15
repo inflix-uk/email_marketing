@@ -1,4 +1,4 @@
-import { collections, isDuplicateKeyError } from "@/db";
+import { globalCollections, isDuplicateKeyError } from "@/db";
 
 // Fixed-window rate limiting backed by the `rateLimits` collection (one
 // counter document per key, removed by a TTL index on expiresAt). The window
@@ -35,7 +35,7 @@ export function evaluateRateLimit(count: number, expiresAt: Date, limit: number,
 export async function rateLimit(key: string, opts: RateLimitOptions): Promise<RateLimitResult> {
   try {
     const now = new Date();
-    const { rateLimits } = await collections();
+    const { rateLimits } = await globalCollections();
     const expiresAt = new Date(now.getTime() + opts.windowSeconds * 1000);
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
@@ -63,7 +63,7 @@ export async function rateLimit(key: string, opts: RateLimitOptions): Promise<Ra
 /** Take back one hit (e.g. a login attempt that turned out to be correct). Never throws. */
 export async function refundRateLimit(key: string): Promise<void> {
   try {
-    const { rateLimits } = await collections();
+    const { rateLimits } = await globalCollections();
     await rateLimits.updateOne({ _id: key, count: { $gt: 0 } }, { $inc: { count: -1 } });
   } catch (err) {
     console.error(`[rate-limit] could not refund "${key}":`, err instanceof Error ? err.message : err);
@@ -73,7 +73,7 @@ export async function refundRateLimit(key: string): Promise<void> {
 /** Forget the counter for `key`. Never throws. */
 export async function resetRateLimit(key: string): Promise<void> {
   try {
-    const { rateLimits } = await collections();
+    const { rateLimits } = await globalCollections();
     await rateLimits.deleteOne({ _id: key });
   } catch (err) {
     console.error(`[rate-limit] could not reset "${key}":`, err instanceof Error ? err.message : err);

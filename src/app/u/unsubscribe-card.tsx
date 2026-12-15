@@ -1,23 +1,32 @@
 import type { ReactNode } from "react";
 import { connection } from "next/server";
 import { Card } from "@/components/ui/layout";
-import { getSettings } from "@/lib/settings";
+import { getSettingsFor } from "@/lib/settings";
 
 const DEFAULT_BRAND = "Inflix Marketing";
 
-/** Sender name from Settings, rendered per request; never fails the page. */
-async function brandName(): Promise<string> {
+/** Sender name of the business (null = the first business), rendered per request; never fails the page. */
+async function brandName(businessId: string | null): Promise<string> {
   await connection();
   try {
-    return (await getSettings()).fromName.trim() || DEFAULT_BRAND;
+    return (await getSettingsFor(businessId)).fromName.trim() || DEFAULT_BRAND;
   } catch {
     return DEFAULT_BRAND;
   }
 }
 
 /** Standalone centered card for the public unsubscribe pages (no app chrome). */
-export async function UnsubscribeCard({ title, children }: { title: ReactNode; children: ReactNode }) {
-  const brand = await brandName();
+export async function UnsubscribeCard({
+  title,
+  children,
+  businessId = null,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  /** The business the email came from (its sender name is shown). */
+  businessId?: string | null;
+}) {
+  const brand = await brandName(businessId);
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
       <div className="w-full max-w-md">

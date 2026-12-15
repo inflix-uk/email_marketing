@@ -32,6 +32,8 @@ export interface ComposeData {
   /** Reply-to used when the campaign doesn't set its own. */
   defaultReplyTo: string;
   timeZones: string[];
+  /** The business's time zone: the default when scheduling. */
+  defaultTimeZone: string;
   /** Custom contact fields offered in "Insert personalisation" (e.g. country). */
   fieldKeys: string[];
   /** Daily send limit from Settings (null = no limit), to warn before sending. */
@@ -117,6 +119,8 @@ export async function getComposeData(campaign?: Campaign, requestedTemplateId?: 
     sender: { name: settings.fromName, email: settings.fromEmail },
     defaultReplyTo: settings.replyTo,
     timeZones: listTimeZones(),
+    /** The business's time zone: the default when scheduling. */
+    defaultTimeZone: settings.timeZone,
     fieldKeys,
     dailyLimit,
   };

@@ -21,7 +21,8 @@
 // process is found again through its enrolment once the lease runs out, and is
 // taken over by whoever then holds that enrolment (step 5 below).
 
-import { collections, isDuplicateKeyError } from "@/db";
+import { collections, collectionsFor, isDuplicateKeyError } from "@/db";
+import { currentBusinessId } from "@/lib/business-context";
 import { automationSendKey, newId, type EnrollmentDoc, type SendDoc } from "@/db/schema";
 import { classifySendError, sendEmail, type OutgoingEmail, type SendResult } from "@/lib/mailer";
 import {
@@ -51,9 +52,19 @@ const MAX_CONCURRENCY = 3;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Rate from the settings, refreshed at the start of every run. */
-let currentRate = 5;
-const pacer = new Pacer(() => currentRate);
+/** One pacer per business (each has its own email server and rate), refreshed at the start of every run. */
+const pacers = new Map<string, { rate: number; pacer: Pacer }>();
+
+function pacerFor(businessId: string, rate: number): Pacer {
+  let entry = pacers.get(businessId);
+  if (!entry) {
+    const created: { rate: number; pacer: Pacer } = { rate, pacer: new Pacer(() => created.rate) };
+    pacers.set(businessId, created);
+    entry = created;
+  }
+  entry.rate = rate;
+  return entry.pacer;
+}
 
 function sanitizeRate(value: unknown): number {
   const n = Number(value);
@@ -69,6 +80,8 @@ function errorMessage(err: unknown): string {
 // ---------------------------------------------------------------------------
 
 interface SentRecord {
+  /** The business of the send: the retry may run while another business is current. */
+  businessId: string;
   messageId: string;
   sentAt: Date;
   email: string;
@@ -85,7 +98,7 @@ const unrecorded = new Map<string, SentRecord>();
 async function markSent(sendId: string, rec: SentRecord, tries = 3): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
     try {
-      const { sends } = await collections();
+      const { sends } = await collectionsFor(rec.businessId);
       await sends.updateOne(
         { _id: sendId },
         {
@@ -131,6 +144,8 @@ interface Run {
   /** Set to stop picking further enrolments (limit reached, mail server down, database error). */
   halted: boolean;
   build: CampaignBuildContext;
+  /** Paces this business's emails. */
+  pacer: Pacer;
   signal?: AbortSignal;
   /** Resolves when `signal` aborts, so waiting for a rate-limit slot can be cut short. */
   aborted: Promise<void> | null;
@@ -172,7 +187,7 @@ export async function processDueAutomations(opts?: { limit?: number; signal?: Ab
 
     const settings = await getSettings();
     const rate = sanitizeRate(settings.sendRatePerSecond);
-    currentRate = rate;
+    const pacer = pacerFor(settings.businessId ?? "", rate);
 
     const state: Run = {
       budget,
@@ -180,6 +195,7 @@ export async function processDueAutomations(opts?: { limit?: number; signal?: Ab
       halted: false,
       // Signed-link context + footer address, once per run.
       build: { links: await getLinkContext(), companyAddress: settings.companyAddress, unsubscribeFooter: settings.unsubscribeFooter },
+      pacer,
       signal,
       aborted: null,
     };
@@ -218,7 +234,7 @@ async function processEnrollment(enrollmentId: string, run: Run): Promise<void> 
   let attempted = false;
   try {
     // 0. Rate limit first, so nothing is held while waiting for a slot.
-    await (run.aborted ? Promise.race([pacer.wait(), run.aborted]) : pacer.wait());
+    await (run.aborted ? Promise.race([run.pacer.wait(), run.aborted]) : run.pacer.wait());
     if (run.halted || run.signal?.aborted) return;
 
     const { automations, contacts, enrollments, sends } = await collections();
@@ -430,7 +446,7 @@ async function processEnrollment(enrollmentId: string, run: Run): Promise<void> 
     // 8. Record. From here on the email is out: it must never be sent again.
     run.sent++;
     const sentAt = new Date();
-    await markSent(sendId, { messageId: result.messageId, sentAt, email: contact.email, attempts });
+    await markSent(sendId, { businessId: await currentBusinessId(), messageId: result.messageId, sentAt, email: contact.email, attempts });
     try {
       await contacts.updateOne({ _id: contact._id }, { $set: { lastEmailedAt: sentAt, updatedAt: sentAt } });
     } catch (err) {

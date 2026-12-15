@@ -4,13 +4,13 @@
 // The account is signed out everywhere. Change the password afterwards on the Settings page.
 import "../src/worker/load-env";
 import { loginEmailKey } from "../src/app/login/throttle";
-import { closeDb, collections } from "../src/db";
+import { closeDb, globalCollections } from "../src/db";
 import { hashPassword, randomPassword } from "../src/lib/password";
 import { normalizeEmail } from "../src/lib/utils";
 
 async function main(): Promise<number> {
   const arg = process.argv[2];
-  const { users, rateLimits } = await collections();
+  const { users, rateLimits } = await globalCollections();
 
   if (!arg || arg.startsWith("-")) {
     console.error("Usage: npm run user:reset-password -- someone@example.com");

@@ -106,7 +106,7 @@ export function ComposeForm({
   const [textTouched, setTextTouched] = useState(false);
   const [showSchedule, setShowSchedule] = useState(Boolean(initial.scheduledLocal));
   const [when, setWhen] = useState(initial.scheduledLocal ?? "");
-  const [timeZone, setTimeZone] = useState(initial.scheduledTimeZone ?? DEFAULT_TIME_ZONE);
+  const [timeZone, setTimeZone] = useState(initial.scheduledTimeZone ?? data.defaultTimeZone ?? DEFAULT_TIME_ZONE);
   const [delivery, setDelivery] = useState<CampaignDelivery>(initial.delivery ?? "standard");
   const [sendNowDelivery, setSendNowDelivery] = useState<"standard" | "smart">("standard");
   const [clientError, setClientError] = useState<string | null>(null);

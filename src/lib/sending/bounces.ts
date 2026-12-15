@@ -6,7 +6,7 @@
 // and the worker's pre-send check both require status "subscribed").
 // Everything here is idempotent: providers retry and repeat notifications.
 
-import { collections } from "@/db";
+import { collections, globalCollections } from "@/db";
 import type { SendDoc } from "@/db/schema";
 import { getSettings } from "@/lib/settings";
 import { normalizeEmail } from "@/lib/utils";
@@ -75,6 +75,28 @@ async function findSend(email: string, input: BounceInput): Promise<MatchedSend 
     if (byId) return byId;
   }
   return sends.find({ email, status: "sent" }, { projection }).sort({ sentAt: -1 }).limit(1).next();
+}
+
+/**
+ * Which businesses a provider notification is about (webhooks have no signed-in
+ * user). The business of the exact send when the provider names it (send id or
+ * Message-ID); otherwise every business that has the address - guessing one
+ * could keep emailing someone who bounced or complained.
+ */
+export async function businessesForNotification(input: BounceInput): Promise<string[]> {
+  const email = normalizeEmail(input.email ?? "");
+  if (!email) return [];
+  const { sends, contacts } = await globalCollections();
+  const projection = { businessId: 1 };
+  let send = input.sendId ? await sends.findOne({ _id: input.sendId }, { projection }) : null;
+  const messageId = input.messageId?.trim();
+  if (!send && messageId) {
+    const bare = messageId.replace(/^<|>$/g, "");
+    send = await sends.findOne({ messageId: { $in: [messageId, bare, `<${bare}>`] } }, { projection });
+  }
+  if (send?.businessId) return [send.businessId];
+  const ids = await contacts.distinct("businessId", { email });
+  return ids.filter((id): id is string => typeof id === "string" && id.length > 0);
 }
 
 async function record(status: "bounced" | "complained", input: BounceInput): Promise<BounceResult> {

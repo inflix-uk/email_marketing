@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Button } from "@/components/ui/button";
 import { Alert, Field, Input } from "@/components/ui/form";
 import type { Form } from "@/db/schema";
+import { runWithBusiness } from "@/lib/business-context";
+import { businessOfForm } from "@/lib/businesses";
 import { getForm } from "@/lib/forms/store";
 import { HONEYPOT_FIELD, MAX_EMAIL_LENGTH, MAX_NAME_LENGTH, MAX_VALUE_LENGTH } from "@/lib/forms/validation";
 import { PublicCard } from "../public-card";
@@ -24,11 +26,14 @@ const ERRORS: Record<string, string> = {
   server_error: "Something went wrong. Please try again in a moment.",
 };
 
-type Lookup = { ok: true; form: Form | null } | { ok: false };
+type Lookup = { ok: true; form: Form | null; businessId: string | null } | { ok: false };
 
 async function lookUp(formId: string): Promise<Lookup> {
   try {
-    return { ok: true, form: await getForm(formId) };
+    // Public page: the form says which business it belongs to.
+    const businessId = await businessOfForm(formId);
+    const form = businessId ? await runWithBusiness(businessId, () => getForm(formId)) : null;
+    return { ok: true, form, businessId };
   } catch (err) {
     // Database not configured / unreachable.
     console.error("[forms] hosted page lookup failed", err);
@@ -65,7 +70,7 @@ export default async function HostedFormPage({ params, searchParams }: Props) {
   const form = result.form;
   if (!form || !form.active) {
     return (
-      <PublicCard title="Form not available" embed={embed}>
+      <PublicCard title="Form not available" embed={embed} businessId={result.businessId}>
         <p>This sign-up form is closed or the link is wrong.</p>
       </PublicCard>
     );
@@ -73,7 +78,7 @@ export default async function HostedFormPage({ params, searchParams }: Props) {
 
   if (done) {
     return (
-      <PublicCard title={form.doubleOptIn ? "Check your inbox" : "You're subscribed"} embed={embed}>
+      <PublicCard title={form.doubleOptIn ? "Check your inbox" : "You're subscribed"} embed={embed} businessId={result.businessId}>
         <Alert tone="success">
           {form.doubleOptIn
             ? "Almost done - we sent you an email. Click the link in it to confirm your subscription."
@@ -84,7 +89,7 @@ export default async function HostedFormPage({ params, searchParams }: Props) {
   }
 
   return (
-    <PublicCard title={form.title} embed={embed}>
+    <PublicCard title={form.title} embed={embed} businessId={result.businessId}>
       {form.description ? <p className="whitespace-pre-line">{form.description}</p> : null}
       <form
         method="post"

@@ -1,5 +1,7 @@
 import { after, type NextRequest } from "next/server";
 import type { Form } from "@/db/schema";
+import { bindBusiness, runWithBusiness } from "@/lib/business-context";
+import { businessOfForm } from "@/lib/businesses";
 import { handleSignup } from "@/lib/forms/signup";
 import { getForm } from "@/lib/forms/store";
 import { parseSubmission } from "@/lib/forms/validation";
@@ -83,8 +85,10 @@ export async function POST(request: NextRequest, { params }: Params) {
       });
     }
 
-    const form = await getForm(formId);
-    if (!form || !form.active) return fail(404, "unavailable", "This form is not available.");
+    // Public endpoint: the form says which business the sign-up goes to.
+    const businessId = await businessOfForm(formId);
+    const form = businessId ? await runWithBusiness(businessId, () => getForm(formId)) : null;
+    if (!businessId || !form || !form.active) return fail(404, "unavailable", "This form is not available.");
 
     const raw = await readBody(request, contentType);
     if (!raw) return fail(400, "invalid_request", "Send the form as JSON or as a normal HTML form post.");
@@ -103,10 +107,12 @@ export async function POST(request: NextRequest, { params }: Params) {
       });
     }
 
-    const { followUp } = await handleSignup({ form, submission: parsed.submission, ip: ip === "unknown" ? null : ip });
+    const { followUp } = await runWithBusiness(businessId, () =>
+      handleSignup({ form, submission: parsed.submission, ip: ip === "unknown" ? null : ip }),
+    );
     // Confirmation email + automations run after the response, so every
     // submission takes the same time whether the address was known or not.
-    after(followUp);
+    after(bindBusiness(businessId, followUp));
     return succeed(form);
   } catch (err) {
     console.error("[subscribe] sign-up failed", err);

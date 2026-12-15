@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
+import { runWithBusiness } from "@/lib/business-context";
 import { isWebhookProvider, parseWebhook, recordBounce, recordComplaint, recordSoftBounce } from "@/lib/sending";
+import { businessesForNotification } from "@/lib/sending/bounces";
 import { getWebhookSecret } from "@/lib/settings";
 
 // Bounce / complaint webhooks from the email provider. Public (see
@@ -79,17 +81,19 @@ export async function POST(request: NextRequest, { params }: Params) {
   let softBounces = 0;
   try {
     for (const event of parsed.events) {
-      if (event.type === "bounce") {
-        await recordBounce(event);
-        bounces++;
-      } else if (event.type === "soft_bounce") {
-        // Report only: the contact is untouched and the provider retries.
-        await recordSoftBounce(event);
-        softBounces++;
-      } else {
-        await recordComplaint(event);
-        complaints++;
+      // Recorded in the business that sent the email (see businessesForNotification).
+      const businessIds = await businessesForNotification(event);
+      for (const businessId of businessIds) {
+        await runWithBusiness(businessId, async () => {
+          if (event.type === "bounce") await recordBounce(event);
+          // Report only: the contact is untouched and the provider retries.
+          else if (event.type === "soft_bounce") await recordSoftBounce(event);
+          else await recordComplaint(event);
+        });
       }
+      if (event.type === "bounce") bounces++;
+      else if (event.type === "soft_bounce") softBounces++;
+      else complaints++;
     }
   } catch (err) {
     console.error(`[webhooks] failed to record a ${provider} notification`, err);

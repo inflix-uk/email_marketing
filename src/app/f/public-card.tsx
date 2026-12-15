@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui/layout";
 import { DEFAULT_BRAND } from "@/lib/forms/confirmation-email";
-import { getSettings } from "@/lib/settings";
+import { getSettingsFor } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 
 /** Sender name from Settings; never fails the page. */
-async function brandName(): Promise<string> {
+async function brandName(businessId: string | null): Promise<string> {
   try {
-    return (await getSettings()).fromName.trim() || DEFAULT_BRAND;
+    return (await getSettingsFor(businessId)).fromName.trim() || DEFAULT_BRAND;
   } catch {
     return DEFAULT_BRAND;
   }
@@ -21,12 +21,15 @@ export async function PublicCard({
   title,
   children,
   embed = false,
+  businessId = null,
 }: {
   title: ReactNode;
   children: ReactNode;
   embed?: boolean;
+  /** The business the form belongs to (its sender name is shown). */
+  businessId?: string | null;
 }) {
-  const brand = embed ? null : await brandName();
+  const brand = embed ? null : await brandName(businessId);
   return (
     <main className={cn("flex justify-center px-4", embed ? "bg-white py-4" : "min-h-screen items-center bg-slate-50 py-12")}>
       <div className="w-full max-w-md">

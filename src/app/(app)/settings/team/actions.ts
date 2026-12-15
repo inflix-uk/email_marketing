@@ -3,19 +3,22 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { collections } from "@/db";
+import { globalCollections } from "@/db";
 import { audit } from "@/lib/audit";
 import {
   endSession,
+  getCurrentBusiness,
   inviteTeammate,
   removeTeammate,
   renewInviteLink,
   requirePermission,
   requireSession,
   sendPasswordLinkEmail,
+  setTeammateBusinesses,
   setTeammateRole,
   signOutEverywhere,
 } from "@/lib/auth";
+import { listBusinesses } from "@/lib/businesses";
 import { ROLE_LABELS, ROLES } from "@/lib/permissions";
 import { getSettings, isDevMailer } from "@/lib/settings";
 import { isValidEmail, normalizeEmail } from "@/lib/utils";
@@ -32,7 +35,7 @@ export interface InviteLink {
 
 export interface TeamFormState {
   error?: string;
-  fieldErrors?: { email?: string[]; name?: string[]; role?: string[] };
+  fieldErrors?: { email?: string[]; name?: string[]; role?: string[]; businessIds?: string[] };
   link?: InviteLink;
 }
 
@@ -71,10 +74,15 @@ export async function addTeammate(_prev: TeamFormState, formData: FormData): Pro
   });
   if (!parsed.success) return { fieldErrors: z.flattenError(parsed.error).fieldErrors };
   const { email, name, role } = parsed.data;
+  // Admins open every business; editors and viewers only the ones ticked.
+  const businessIds = await knownBusinessIds(formData.getAll("businessIds"));
+  if (role !== "admin" && businessIds.length === 0) {
+    return { fieldErrors: { businessIds: ["Choose at least one business they can open."] } };
+  }
 
-  const link = await inviteTeammate(email, name || null, role);
+  const link = await inviteTeammate(email, name || null, role, role === "admin" ? [] : businessIds);
   if (!link) return { fieldErrors: { email: ["This person already has an account."] } };
-  await audit(session, "team.invite", { type: "user", details: { email, role } });
+  await audit(session, "team.invite", { type: "user", details: { email, role, businessIds } });
 
   revalidatePath(TEAM_PATH);
   return { link: { url: link.url, email, emailed: await emailInvite(email, link.url) } };
@@ -98,7 +106,7 @@ export async function removeTeammateAction(formData: FormData): Promise<void> {
   const session = await requirePermission("team");
   const id = String(formData.get("id") ?? "");
   // Look the email up first: once removed, the log would only have an id nobody can read.
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const target = id ? await users.findOne({ _id: id }, { projection: { email: 1 } }) : null;
   const error = await removeTeammate(id, session.email);
   if (!error) await audit(session, "team.remove", { type: "user", id, details: target ? { email: target.email } : null });
@@ -129,6 +137,13 @@ export async function changeRoleAction(_prev: RoleFormState, formData: FormData)
   const result = await setTeammateRole(id, role, session.email);
   revalidatePath(TEAM_PATH);
   if ("error" in result) return { error: ROLE_ERRORS[result.error] };
+  if (result.previous === "admin" && role !== "admin") {
+    // A former admin had every business: keep at least the one you are working in.
+    const { users } = await globalCollections();
+    const target = await users.findOne({ _id: id }, { projection: { businessIds: 1 } });
+    const current = await getCurrentBusiness();
+    if (target && !(target.businessIds ?? []).length && current) await setTeammateBusinesses(id, [current.business.id]);
+  }
   if (result.previous !== role) {
     await audit(session, "team.role", { type: "user", id, details: { email: result.email, from: result.previous, to: role } });
   }
@@ -141,4 +156,28 @@ export async function signOutEverywhereAction(): Promise<void> {
   await signOutEverywhere(session.email);
   await endSession();
   redirect("/login");
+}
+
+/** The ids among `values` that are real businesses (form input is never trusted). */
+async function knownBusinessIds(values: FormDataEntryValue[]): Promise<string[]> {
+  const wanted = new Set(values.filter((v): v is string => typeof v === "string"));
+  return (await listBusinesses()).filter((b) => wanted.has(b.id)).map((b) => b.id);
+}
+
+export interface BusinessAccessState {
+  error?: string;
+  savedAt?: number;
+}
+
+/** Which businesses an editor/viewer may open. Applies on their next click. */
+export async function changeBusinessesAction(_prev: BusinessAccessState, formData: FormData): Promise<BusinessAccessState> {
+  const session = await requirePermission("team");
+  const id = String(formData.get("id") ?? "");
+  const businessIds = await knownBusinessIds(formData.getAll("businessIds"));
+  if (businessIds.length === 0) return { error: "Choose at least one business." };
+  const email = await setTeammateBusinesses(id, businessIds);
+  revalidatePath(TEAM_PATH);
+  if (!email) return { error: "That person was removed." };
+  await audit(session, "team.businesses", { type: "user", id, details: { email, businessIds } });
+  return { savedAt: Date.now() };
 }

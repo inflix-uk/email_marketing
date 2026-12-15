@@ -31,6 +31,8 @@ export type SendStatus = (typeof SEND_STATUSES)[number];
 /** [contacts] - `email` is unique, lower-cased and trimmed. */
 export interface ContactDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   email: string;
   firstName: string | null;
   lastName: string | null;
@@ -72,6 +74,8 @@ export interface ContactConsent {
 /** [lists] */
 export interface ListDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   name: string;
   description: string | null;
   createdAt: Date;
@@ -81,6 +85,8 @@ export interface ListDoc {
 /** [templates] */
 export interface TemplateDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   name: string;
   /** Default subject suggested when a campaign is created from this template. */
   subject: string | null;
@@ -98,6 +104,8 @@ export interface TemplateDoc {
  */
 export interface TestSendDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   templateId: string;
   /** contentHash({ subject, html }) of what was sent, to spot later edits. */
   contentHash: string;
@@ -233,6 +241,8 @@ export interface RssSettings {
 /** [campaigns] */
 export interface CampaignDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   name: string;
   subject: string;
   previewText: string | null;
@@ -304,6 +314,8 @@ export interface CampaignDoc {
  */
 export interface SendDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   campaignId: string;
   kind?: "campaign" | "automation";
   automationId?: string | null;
@@ -340,6 +352,8 @@ export interface SendDoc {
 /** [clicks] One per tracked link click (suspected bots included, flagged). */
 export interface ClickDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   sendId: string;
   campaignId: string;
   url: string;
@@ -354,6 +368,8 @@ export interface ClickDoc {
 /** [opens] One per open-pixel hit (suspected bots included, flagged). Older campaigns have none. */
 export interface OpenDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   sendId: string;
   campaignId: string;
   userAgent: string | null;
@@ -375,17 +391,66 @@ export interface UserDoc {
   sessionVersion?: number;
   /** "admin" | "editor" | "viewer" (lib/permissions.ts). Missing on older accounts = admin. */
   role?: Role | null;
+  /** Businesses an editor/viewer may open (admins can open all). Missing = none. */
+  businessIds?: string[];
   resetTokenHash?: string | null;
   resetTokenExpiresAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
+// --- Businesses ---------------------------------------------------------------
+
+/** SMTP login of a business's email provider. Empty host = dev mode (emails go to data/outbox). */
+export interface BusinessSmtp {
+  host: string;
+  port: number;
+  /** true = TLS from the start (port 465); false = STARTTLS (port 587). */
+  secure: boolean;
+  user: string;
+  pass: string;
+}
+
+/**
+ * [businesses] One business = one separate workspace: its own contacts, lists,
+ * templates, campaigns and reports (they carry its `businessId`), plus the
+ * sender, email server and limits below. Edited on Settings > Businesses.
+ */
+export interface BusinessDoc {
+  _id: string;
+  name: string;
+  website: string | null;
+  /** Logo image id in the uploads bucket, or null. */
+  logoFileId: string | null;
+  fromName: string;
+  fromEmail: string;
+  replyTo: string;
+  /** Postal address shown in email footers (required by anti-spam laws). */
+  companyAddress: string;
+  /** Add an unsubscribe footer to emails whose design has no {{unsubscribe_url}} link. */
+  unsubscribeFooter: boolean;
+  /** IANA time zone used as the default when scheduling, e.g. "Europe/London". */
+  timeZone: string;
+  /** Max emails per second through this business's email server. */
+  sendRatePerSecond: number;
+  /** Max emails per calendar day (UTC) for this business. 0 = no limit. */
+  dailySendLimit: number;
+  /** Auto-pause a sending campaign when its bounce rate (%) goes above this. 0 = off. */
+  bouncePauseRate: number;
+  smtp: BusinessSmtp;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type Business = WithId<BusinessDoc>;
+
 // --- Activity log -----------------------------------------------------------
 
 /** One entry in the activity log (Settings > Activity log). Never holds secrets. */
 export interface AuditLogDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string | null;
   /** The user's id, or null for system actions (worker, scripts). */
   actorId: string | null;
   actorEmail: string | null;
@@ -423,6 +488,8 @@ export type SegmentRule =
 /** [segments] A saved filter over contacts, evaluated live. */
 export interface SegmentDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   name: string;
   description: string | null;
   /** "all" = every rule must match (AND); "any" = at least one (OR). */
@@ -444,6 +511,8 @@ export interface FormField {
 /** [forms] Public sign-up form (hosted page /f/<id> + embeddable POST endpoint). */
 export interface FormDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   name: string;
   /** Lists new subscribers are added to. */
   listIds: string[];
@@ -483,6 +552,8 @@ export interface AutomationStep {
 /** [automations] An email series sent automatically after a trigger (welcome email, drip). */
 export interface AutomationDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   name: string;
   status: "draft" | "active" | "paused";
   trigger: AutomationTrigger;
@@ -497,6 +568,8 @@ export interface AutomationDoc {
 /** [enrollments] One contact's progress through an automation (unique on the pair). */
 export interface EnrollmentDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   automationId: string;
   contactId: string;
   /** Index of the next step to send. */
@@ -517,6 +590,8 @@ export function automationSendKey(automationId: string, stepId: string): string 
 /** [apiKeys] Keys for the public REST API. Only a hash is stored. */
 export interface ApiKeyDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   name: string;
   /** sha256 hex of the full key */
   keyHash: string;
@@ -536,6 +611,8 @@ export interface RateLimitDoc {
 /** [reports] A saved /reports view: its name and URL query string, private to its owner. */
 export interface ReportDoc {
   _id: string;
+  /** The business this belongs to (src/lib/business-context.ts). Set by collections() on insert. */
+  businessId?: string;
   name: string;
   /** Report settings as a query string (range, from, to, group, list, m1, m2, compare). */
   query: string;

@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { inBusinessOfSend } from "@/lib/businesses";
 import { countryFromHeaders } from "@/lib/reports/user-agent";
 import { recordClick } from "@/lib/sending";
 import { getLinkContext, verifyClick, type LinkContext } from "@/lib/tokens";
@@ -56,10 +57,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const url = target(ctx, sendId, request);
   if (!url) return invalid();
   try {
-    await recordClick(sendId, request.nextUrl.searchParams.get("u")!, {
-      userAgent: request.headers.get("user-agent"),
-      country: countryFromHeaders(request.headers),
-    });
+    await inBusinessOfSend(sendId, () =>
+      recordClick(sendId, request.nextUrl.searchParams.get("u")!, {
+        userAgent: request.headers.get("user-agent"),
+        country: countryFromHeaders(request.headers),
+      }),
+    );
   } catch (err) {
     console.error("[tracking] failed to record click", err);
   }

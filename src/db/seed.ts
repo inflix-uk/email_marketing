@@ -13,7 +13,9 @@ import "../worker/load-env"; // optional .env overrides (MONGODB_URI) for server
 import { getMongoUri } from "../lib/config";
 import { getSettings } from "../lib/settings";
 import { STARTER_TEMPLATES } from "../lib/starter-templates";
-import { closeDb, collections, databaseNameFromUri, type Collections } from "./index";
+import { runWithBusiness } from "../lib/business-context";
+import { allBusinessIds } from "../lib/businesses";
+import { closeDb, collectionsFor, databaseNameFromUri, type Collections } from "./index";
 import { newId, type CampaignDoc, type ContactDoc, type ListDoc, type TemplateDoc } from "./schema";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -191,7 +193,18 @@ async function main() {
   const reset = process.argv.includes("--reset");
   console.log(`Seeding database "${databaseNameFromUri(uri)}"${reset ? " (--reset: existing contacts, lists, templates and campaigns will be deleted)" : ""}`);
 
-  const db = await collections();
+  // Demo data goes into the first business (made on the setup screen).
+  const [businessId] = await allBusinessIds();
+  if (!businessId) {
+    console.log("There is no business yet - finish the setup screen at http://localhost:3000 first, then run this again.");
+    process.exitCode = 1;
+    return;
+  }
+  await runWithBusiness(businessId, () => seedBusiness(businessId, reset));
+}
+
+async function seedBusiness(businessId: string, reset: boolean) {
+  const db = await collectionsFor(businessId);
   const existing = await countExisting(db);
   if (Object.values(existing).some((n) => n > 0) && !reset) {
     console.log(

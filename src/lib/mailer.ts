@@ -29,7 +29,10 @@ export interface SendResult {
   outboxPath?: string;
 }
 
-const globalForMailer = globalThis as unknown as { mail?: { key: string; transport: Transporter } };
+/** One pooled transport per email server login (each business may have its own). */
+const globalForMailer = globalThis as unknown as { mail?: Map<string, { transport: Transporter; usedAt: number }> };
+/** Pools idle longer than this are closed (a business changed its settings, or stopped sending). */
+const POOL_IDLE_MS = 10 * 60_000;
 
 function transportKey(smtp: SmtpSettings, name: string | undefined): string {
   return JSON.stringify([smtp.host.trim(), smtp.port, smtp.secure, smtp.user, smtp.pass, name ?? ""]);
@@ -108,19 +111,30 @@ function createTransport(smtp: SmtpSettings, pool: boolean, name?: string): Tran
   });
 }
 
-/** Pooled transport for the saved settings; rebuilt when they change. */
+/** Pooled transport for these settings; one per distinct login, idle ones are closed. */
 function getTransport(smtp: SmtpSettings, name: string | undefined): Transporter {
   const key = transportKey(smtp, name);
-  if (globalForMailer.mail?.key !== key) {
-    globalForMailer.mail?.transport.close();
-    globalForMailer.mail = { key, transport: createTransport(smtp, true, name) };
+  // (instanceof: a dev hot reload may still hold the older single-transport object)
+  if (!(globalForMailer.mail instanceof Map)) globalForMailer.mail = new Map();
+  const pools = globalForMailer.mail;
+  const now = Date.now();
+  for (const [k, entry] of pools) {
+    if (k !== key && now - entry.usedAt > POOL_IDLE_MS) {
+      entry.transport.close();
+      pools.delete(k);
+    }
   }
-  return globalForMailer.mail.transport;
+  let entry = pools.get(key);
+  if (!entry) {
+    entry = { transport: createTransport(smtp, true, name), usedAt: now };
+    pools.set(key, entry);
+  }
+  entry.usedAt = now;
+  return entry.transport;
 }
 
-/** Close pooled SMTP connections so the process can exit cleanly. */
 export function closeMailer(): void {
-  globalForMailer.mail?.transport.close();
+  if (globalForMailer.mail instanceof Map) for (const entry of globalForMailer.mail.values()) entry.transport.close();
   globalForMailer.mail = undefined;
 }
 

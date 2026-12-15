@@ -1,7 +1,9 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { collections, isDuplicateKeyError } from "@/db";
-import { newId } from "@/db/schema";
+import { globalCollections, isDuplicateKeyError } from "@/db";
+import { newId, type Business } from "@/db/schema";
+import { NoBusinessError, registerBusinessResolver, runWithBusiness } from "./business-context";
+import { businessesFor } from "./businesses";
 import { sendEmail, type SendResult } from "./mailer";
 import {
   generateResetToken,
@@ -41,6 +43,8 @@ import { normalizeEmail } from "./utils";
 export interface AuthSession extends Session {
   userId: string;
   role: Role;
+  /** Businesses an editor/viewer may open (admins may open all, whatever this says). */
+  businessIds: string[];
 }
 
 export async function getSession(): Promise<AuthSession | null> {
@@ -49,11 +53,72 @@ export async function getSession(): Promise<AuthSession | null> {
   if (!session) return null;
   // The account must still exist (it may have been removed or its email
   // changed) and the cookie must not have been revoked since it was issued.
-  const { users } = await collections();
-  const user = await users.findOne({ email: session.email }, { projection: { sessionVersion: 1, role: 1 } });
+  const { users } = await globalCollections();
+  const user = await users.findOne({ email: session.email }, { projection: { sessionVersion: 1, role: 1, businessIds: 1 } });
   if (!user || !isSessionCurrent(session, user.sessionVersion)) return null;
-  return { ...session, userId: user._id, role: roleOf(user) };
+  return { ...session, userId: user._id, role: roleOf(user), businessIds: user.businessIds ?? [] };
 }
+
+// ---------------------------------------------------------------------------
+// Current business (src/lib/business-context.ts)
+//
+// The "business" cookie says which business this browser works in. It is only
+// a preference: on every request it is checked against what the user may
+// open, and the first allowed business is used when it doesn't fit.
+// ---------------------------------------------------------------------------
+
+export const BUSINESS_COOKIE = "business";
+
+export interface CurrentBusiness {
+  /** The business this request works in. */
+  business: Business;
+  /** Every business the user may switch to, oldest first. */
+  businesses: Business[];
+}
+
+/** One lookup per request (keyed on the request's cookie store). */
+const resolvedBusiness = new WeakMap<object, Promise<CurrentBusiness | null>>();
+
+/** The signed-in user's current business, or null (signed out, or no business they may open). */
+export async function getCurrentBusiness(): Promise<CurrentBusiness | null> {
+  const store = await cookies();
+  let pending = resolvedBusiness.get(store);
+  if (!pending) {
+    pending = (async () => {
+      const session = await getSession();
+      if (!session) return null;
+      const businesses = await businessesFor(session);
+      if (businesses.length === 0) return null;
+      const wanted = store.get(BUSINESS_COOKIE)?.value;
+      return { business: businesses.find((b) => b.id === wanted) ?? businesses[0], businesses };
+    })();
+    resolvedBusiness.set(store, pending);
+    pending.catch(() => resolvedBusiness.delete(store));
+  }
+  return pending;
+}
+
+/** Remember the business this browser works in (call from a server action, then redirect). */
+export async function setBusinessCookie(businessId: string): Promise<void> {
+  const store = await cookies();
+  store.set(BUSINESS_COOKIE, businessId, {
+    // Readable by the page so other open tabs notice the switch (BusinessGuard).
+    // Not a secret: the server checks it against what the user may open.
+    httpOnly: false,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 365,
+  });
+  resolvedBusiness.delete(store);
+}
+
+// Signed-in pages, server actions and route handlers get their business from here.
+registerBusinessResolver(async () => {
+  const current = await getCurrentBusiness();
+  if (!current) throw new NoBusinessError("You don't have access to any business yet.");
+  return current.business.id;
+});
 
 /** Use at the top of every server action / route handler that reads or changes admin data. */
 export async function requireSession(): Promise<AuthSession> {
@@ -92,7 +157,7 @@ export async function startSession(email: string, sessionVersion?: number): Prom
   const normalized = normalizeEmail(email);
   let version = sessionVersion;
   if (version === undefined) {
-    const { users } = await collections();
+    const { users } = await globalCollections();
     const user = await users.findOne({ email: normalized }, { projection: { sessionVersion: 1 } });
     version = user?.sessionVersion ?? 0;
   }
@@ -116,7 +181,7 @@ export async function endSession(): Promise<void> {
  * Returns false when there is no such account.
  */
 export async function signOutEverywhere(email: string): Promise<boolean> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const result = await users.updateOne(
     { email: normalizeEmail(email) },
     { $inc: { sessionVersion: 1 }, $set: { updatedAt: new Date() } },
@@ -129,7 +194,7 @@ export async function signOutEverywhere(email: string): Promise<boolean> {
 // ---------------------------------------------------------------------------
 
 export async function hasAnyUser(): Promise<boolean> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   return (await users.countDocuments({}, { limit: 1 })) > 0;
 }
 
@@ -137,7 +202,7 @@ export async function hasAnyUser(): Promise<boolean> {
 const DUMMY_HASH = "scrypt$00000000000000000000000000000000$" + "0".repeat(128);
 
 export async function checkCredentials(email: string, password: string): Promise<boolean> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const user = await users.findOne({ email: normalizeEmail(email) }, { projection: { passwordHash: 1 } });
   // Unknown email, or an invited teammate with no password yet: still hash once, then refuse.
   const usable = user && hasUsablePassword(user.passwordHash) ? user.passwordHash : null;
@@ -146,7 +211,7 @@ export async function checkCredentials(email: string, password: string): Promise
 }
 
 export async function createUser(email: string, password: string, name?: string | null): Promise<void> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const now = new Date();
   await users.insertOne({
     _id: newId(),
@@ -172,7 +237,7 @@ export async function updateAccount(
   currentEmail: string,
   input: { currentPassword: string; newEmail?: string; newPassword?: string },
 ): Promise<string | null> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const user = await users.findOne({ email: currentEmail });
   if (!user || !(await verifyPassword(input.currentPassword, user.passwordHash))) {
     return "Your current password is incorrect.";
@@ -235,7 +300,7 @@ export interface PasswordLink {
  * request's Host header.
  */
 export async function createPasswordLink(email: string, kind: PasswordLinkKind): Promise<PasswordLink | null> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const { token, hash } = generateResetToken();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + LINK_LIFETIME_MS[kind]);
@@ -251,7 +316,7 @@ export async function createPasswordLink(email: string, kind: PasswordLinkKind):
 /** Who a link belongs to, if it is still valid. Does not use it up. */
 export async function checkPasswordLink(token: string): Promise<{ email: string; isNewAccount: boolean } | null> {
   if (!looksLikeResetToken(token)) return null;
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const user = await users.findOne(
     { resetTokenHash: hashResetToken(token), resetTokenExpiresAt: { $gt: new Date() } },
     { projection: { email: 1, passwordHash: 1 } },
@@ -272,7 +337,7 @@ export async function redeemPasswordLink(
   if (!(await checkPasswordLink(token))) return null;
   const passwordHash = await hashPassword(newPassword);
   const now = new Date();
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const user = await users.findOneAndUpdate(
     { resetTokenHash: hashResetToken(token), resetTokenExpiresAt: { $gt: now } },
     {
@@ -290,7 +355,7 @@ export async function redeemPasswordLink(
  */
 export async function sendPasswordResetIfAccountExists(email: string): Promise<"sent" | "no-account" | "invite-pending"> {
   const normalized = normalizeEmail(email);
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const user = await users.findOne(
     { email: normalized },
     { projection: { passwordHash: 1, resetTokenExpiresAt: 1 } },
@@ -311,7 +376,25 @@ export async function sendPasswordResetIfAccountExists(email: string): Promise<"
 }
 
 /** Email a password link with the sender from Settings (in test mode it is saved to data/outbox). */
+/**
+ * The business whose sender and email server send this person's password
+ * emails: their first business (admins: the oldest one). Never a business
+ * they can't open, so the email doesn't reveal it.
+ */
+async function senderBusinessFor(email: string): Promise<string | null> {
+  const { users } = await globalCollections();
+  const user = await users.findOne({ email: normalizeEmail(email) }, { projection: { role: 1, businessIds: 1 } });
+  const businesses = await businessesFor({ role: user ? roleOf(user) : "viewer", businessIds: user?.businessIds ?? [] });
+  return businesses[0]?.id ?? null;
+}
+
 export async function sendPasswordLinkEmail(to: string, url: string, kind: PasswordLinkKind): Promise<SendResult> {
+  const businessId = await senderBusinessFor(to);
+  if (!businessId) throw new Error("This person can't open any business yet, so there is no sender for their email.");
+  return runWithBusiness(businessId, () => sendPasswordLinkEmailNow(to, url, kind));
+}
+
+async function sendPasswordLinkEmailNow(to: string, url: string, kind: PasswordLinkKind): Promise<SendResult> {
   const settings = await getSettings();
   if (!settings.fromEmail && !isDevMailer(settings)) {
     throw new Error("No From email is set - add one on the Settings page.");
@@ -368,12 +451,14 @@ export interface TeamMember {
   createdAt: Date;
   /** Invited, but has not set a password yet. */
   pending: boolean;
+  /** Businesses an editor/viewer may open (admins may open all). */
+  businessIds: string[];
 }
 
 export async function listTeam(): Promise<TeamMember[]> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const docs = await users
-    .find({}, { projection: { email: 1, name: 1, role: 1, createdAt: 1, passwordHash: 1 } })
+    .find({}, { projection: { email: 1, name: 1, role: 1, createdAt: 1, passwordHash: 1, businessIds: 1 } })
     .sort({ createdAt: 1, _id: 1 })
     .toArray();
   return docs.map((u) => ({
@@ -383,6 +468,7 @@ export async function listTeam(): Promise<TeamMember[]> {
     role: roleOf(u),
     createdAt: u.createdAt,
     pending: !hasUsablePassword(u.passwordHash),
+    businessIds: u.businessIds ?? [],
   }));
 }
 
@@ -390,8 +476,13 @@ export async function listTeam(): Promise<TeamMember[]> {
  * Create an account with no usable password and a "set your password" link.
  * Returns null when the email already has an account.
  */
-export async function inviteTeammate(email: string, name: string | null, role: Role = "editor"): Promise<PasswordLink | null> {
-  const { users } = await collections();
+export async function inviteTeammate(
+  email: string,
+  name: string | null,
+  role: Role = "editor",
+  businessIds: string[] = [],
+): Promise<PasswordLink | null> {
+  const { users } = await globalCollections();
   const now = new Date();
   const normalized = normalizeEmail(email);
   try {
@@ -402,6 +493,7 @@ export async function inviteTeammate(email: string, name: string | null, role: R
       name: name?.trim() || null,
       sessionVersion: 0,
       role,
+      businessIds,
       createdAt: now,
       updatedAt: now,
     });
@@ -414,7 +506,7 @@ export async function inviteTeammate(email: string, name: string | null, role: R
 
 /** A fresh "set your password" link for a teammate who has not set one yet (the old link stops working). */
 export async function renewInviteLink(userId: string): Promise<(PasswordLink & { email: string }) | null> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const user = await users.findOne({ _id: userId }, { projection: { email: 1, passwordHash: 1 } });
   if (!user || hasUsablePassword(user.passwordHash)) return null;
   const link = await createPasswordLink(user.email, "invite");
@@ -428,7 +520,7 @@ export type RemoveTeammateError = "self" | "last" | "last-admin" | "gone";
  * never the last one. Returns null on success.
  */
 export async function removeTeammate(userId: string, actingEmail: string): Promise<RemoveTeammateError | null> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const target = await users.findOne({ _id: userId }, { projection: { email: 1, role: 1 } });
   if (!target) return "gone";
   if (target.email === actingEmail) return "self";
@@ -458,7 +550,7 @@ export async function setTeammateRole(
   role: Role,
   actingEmail: string,
 ): Promise<{ previous: Role; email: string } | { error: SetRoleError }> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const target = await users.findOne({ _id: userId }, { projection: { email: 1, role: 1 } });
   if (!target) return { error: "gone" };
   if (target.email === actingEmail) return { error: "self" };
@@ -475,4 +567,15 @@ export async function setTeammateRole(
     return { error: "last-admin" };
   }
   return { previous, email: target.email };
+}
+
+/** Which businesses an editor/viewer may open (admins may open all anyway). Returns the email, or null when gone. */
+export async function setTeammateBusinesses(userId: string, businessIds: string[]): Promise<string | null> {
+  const { users } = await globalCollections();
+  const updated = await users.findOneAndUpdate(
+    { _id: userId },
+    { $set: { businessIds: [...new Set(businessIds)], updatedAt: new Date() } },
+    { projection: { email: 1 } },
+  );
+  return updated?.email ?? null;
 }

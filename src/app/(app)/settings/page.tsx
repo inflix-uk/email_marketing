@@ -1,13 +1,20 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
+import { ButtonLink, SubmitButton } from "@/components/ui/button";
+import { Alert } from "@/components/ui/form";
 import { Badge, Card, CardBody, CardHeader, PageHeader } from "@/components/ui/layout";
-import { collections } from "@/db";
-import { listTeam, requireSession } from "@/lib/auth";
+import { globalCollections } from "@/db";
+import type { Business } from "@/db/schema";
+import { getCurrentBusiness, listTeam, requireSession } from "@/lib/auth";
+import { imagePath } from "@/lib/files/uploads";
+import { listTimeZones } from "@/lib/schedule";
 import { can, ROLE_LABELS } from "@/lib/permissions";
 import { countSentToday } from "@/lib/sending";
 import { getSettings, isDevMailer } from "@/lib/settings";
 import { formatNumber } from "@/lib/utils";
+import { switchBusinessAction } from "./businesses/actions";
+import { BusinessDetailsForm } from "./businesses/business-forms";
 import { AccountForm, EmailSendingForm, SenderForm, SendingLimitsForm } from "./forms";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -31,16 +38,39 @@ function Dot({ className }: { className: string }) {
   return <span aria-hidden className={`mr-1.5 inline-block h-2 w-2 rounded-full align-middle ${className}`} />;
 }
 
-export default async function SettingsPage() {
+function BusinessLogo({ business, size = "h-9 w-9" }: { business: Business; size?: string }) {
+  return (
+    <span className={`flex ${size} shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-500`}>
+      {business.logoFileId ? (
+        // eslint-disable-next-line @next/next/no-img-element -- own image route
+        <img src={imagePath(business.logoFileId)} alt="" className="h-full w-full object-contain" />
+      ) : (
+        business.name.slice(0, 1).toUpperCase()
+      )}
+    </span>
+  );
+}
+
+const NOTICES: Record<string, string> = {
+  "business-created": "Business added. You're now working in it - everything below is for this business.",
+};
+
+type Props = { searchParams: Promise<{ notice?: string; logo?: string }> };
+
+export default async function SettingsPage({ searchParams }: Props) {
   const session = await requireSession();
-  const { settings: settingsCollection } = await collections();
-  const [settings, stored, team, origin, sentToday] = await Promise.all([
+  const query = await searchParams;
+  const { settings: settingsCollection } = await globalCollections();
+  const [settings, stored, team, origin, sentToday, current] = await Promise.all([
     getSettings(),
     settingsCollection.findOne({ _id: "app" }, { projection: { appUrl: 1 } }),
     listTeam(),
     requestOrigin(),
     countSentToday(),
+    getCurrentBusiness(),
   ]);
+  const business = current?.business ?? null;
+  const notice = query.notice ? NOTICES[query.notice] : undefined;
   const { smtp } = settings;
   const notSetUp = isDevMailer(settings);
 
@@ -57,6 +87,7 @@ export default async function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
+        description={business ? <>For <span className="font-medium text-slate-700">{business.name}</span></> : undefined}
         actions={
           can(session.role, "audit") ? (
             <Link href="/settings/activity" className="text-sm font-medium text-indigo-600 hover:text-indigo-500">
@@ -66,9 +97,33 @@ export default async function SettingsPage() {
         }
       />
 
+      {notice ? (
+        <div className="mb-6">
+          <Alert tone="success">
+            {notice}
+            {query.logo === "failed" ? " The logo couldn't be saved - add it again under Business details." : ""}
+          </Alert>
+        </div>
+      ) : null}
+
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        {canEditSettings ? (
+        {canEditSettings && business ? (
           <>
+            <Card>
+              <CardHeader title="Business details" />
+              <CardBody>
+                <BusinessDetailsForm
+                  initial={{
+                    name: business.name,
+                    website: business.website,
+                    timeZone: business.timeZone,
+                    logoUrl: business.logoFileId ? imagePath(business.logoFileId) : null,
+                  }}
+                  zones={listTimeZones()}
+                />
+              </CardBody>
+            </Card>
+
             <Card>
               <CardHeader
                 title="Email sending"
@@ -140,6 +195,53 @@ export default async function SettingsPage() {
               </CardBody>
             </Card>
           </>
+        ) : null}
+
+        {current && (canEditSettings || current.businesses.length > 1) ? (
+          <Card className="xl:col-span-2">
+            <CardHeader
+              title="Businesses"
+              description="Each business has its own contacts, lists, templates, campaigns, reports and email sending."
+              actions={
+                canEditSettings ? (
+                  <ButtonLink href="/settings/businesses/new" size="sm">
+                    Add business
+                  </ButtonLink>
+                ) : undefined
+              }
+            />
+            <CardBody className="p-0">
+              <ul className="divide-y divide-slate-100">
+                {current.businesses.map((b) => {
+                  const isCurrent = b.id === current.business.id;
+                  return (
+                    <li key={b.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                      <BusinessLogo business={b} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-slate-900">{b.name}</p>
+                        <p className="truncate text-xs text-slate-500">
+                          {b.fromEmail || "No sender yet"}
+                          {" · "}
+                          {b.smtp.host ? `Sends through ${b.smtp.host}` : "Email sending not set up"}
+                        </p>
+                      </div>
+                      {isCurrent ? (
+                        <Badge tone="indigo">Current</Badge>
+                      ) : (
+                        <form action={switchBusinessAction} data-business-switch="">
+                          <input type="hidden" name="businessId" value={b.id} />
+                          <input type="hidden" name="next" value="/settings" />
+                          <SubmitButton variant="secondary" size="sm" pendingText="Switching...">
+                            Switch
+                          </SubmitButton>
+                        </form>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </CardBody>
+          </Card>
         ) : null}
 
         <Card>

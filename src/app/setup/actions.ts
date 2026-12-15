@@ -3,12 +3,14 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { closeDb, testMongoUri } from "@/db";
-import { createUser, startSession } from "@/lib/auth";
+import { adoptUnassignedData, closeDb, testMongoUri } from "@/db";
+import { createUser, setBusinessCookie, startSession } from "@/lib/auth";
+import { createBusiness, listBusinesses } from "@/lib/businesses";
 import { isMongoUriFromEnv, isValidMongoUri, saveMongoUri } from "@/lib/config";
 import { MIN_PASSWORD_LENGTH } from "@/lib/password";
 import { updateSettings } from "@/lib/settings";
 import { getSetupState } from "@/lib/setup";
+import { normalizeEmail } from "@/lib/utils";
 
 export interface SetupFormState {
   error?: string;
@@ -36,6 +38,7 @@ export async function connectDatabase(_prev: SetupFormState, formData: FormData)
 
 const accountSchema = z
   .object({
+    businessName: z.string().trim().min(1, "Enter your business name").max(100, "Keep the name under 100 characters"),
     email: z.email("Enter a valid email address"),
     password: z.string().min(MIN_PASSWORD_LENGTH, `Use at least ${MIN_PASSWORD_LENGTH} characters`),
     confirm: z.string(),
@@ -55,12 +58,21 @@ export async function createAdmin(_prev: SetupFormState, formData: FormData): Pr
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host");
   const proto = h.get("x-forwarded-proto") ?? (host?.startsWith("localhost") ? "http" : "https");
-  await updateSettings({
-    ...(host ? { appUrl: `${proto}://${host}` } : {}),
-    fromEmail: parsed.data.email,
-    replyTo: parsed.data.email,
-  });
+  if (host) await updateSettings({ appUrl: `${proto}://${host}` });
 
+  // The first business (more can be added on Settings > Businesses).
+  const existing = await listBusinesses();
+  const businessId =
+    existing[0]?.id ??
+    (await createBusiness({
+      name: parsed.data.businessName,
+      fromName: parsed.data.businessName,
+      fromEmail: normalizeEmail(parsed.data.email),
+      replyTo: "",
+    }));
+
+  await adoptUnassignedData();
   await startSession(parsed.data.email);
+  await setBusinessCookie(businessId);
   redirect("/");
 }

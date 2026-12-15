@@ -8,7 +8,7 @@ import { classifySendError, sendEmail } from "@/lib/mailer";
 import { MIN_PASSWORD_LENGTH } from "@/lib/password";
 import { escapeHtml } from "@/lib/render";
 import { getSettings, updateSettings, type SmtpSettings } from "@/lib/settings";
-import { isValidEmail, normalizeEmail } from "@/lib/utils";
+import { email, limitsSchema, smtpSchema } from "./schemas";
 
 // Each form saves only the fields it shows: updateSettings() $sets just the
 // keys it is given, so settings that are no longer on the page (bounce pause)
@@ -48,28 +48,9 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-const email = (message = "Enter a valid email address") =>
-  z.string().trim().refine(isValidEmail, message).transform(normalizeEmail);
-
 // ---------------------------------------------------------------------------
 // Email sending (SMTP): Save, or Send test email (which also saves on success)
 // ---------------------------------------------------------------------------
-
-const smtpSchema = z.object({
-  host: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .refine((v) => v === "" || /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(v), "Enter a host name like smtp.example.com"),
-  port: z
-    .string()
-    .trim()
-    .refine((v) => /^\d{1,5}$/.test(v) && Number(v) >= 1 && Number(v) <= 65535, "Port must be a number from 1 to 65535")
-    .transform(Number),
-  secure: z.enum(["true", "false"], "Choose an encryption type").transform((v) => v === "true"),
-  user: z.string().trim().max(320, "Username is too long"),
-  pass: z.string().max(1000, "Password is too long"),
-});
 
 const TIMEOUT_MESSAGE = "The email server didn't answer within 30 seconds";
 
@@ -204,25 +185,6 @@ export async function saveSender(_prev: SettingsFormState, formData: FormData): 
 // ---------------------------------------------------------------------------
 // Sending limits (emails per day / per second)
 // ---------------------------------------------------------------------------
-
-const MAX_SEND_RATE = 50;
-
-const limitsSchema = z.object({
-  // Empty or 0 = no daily limit.
-  dailySendLimit: z
-    .string()
-    .trim()
-    .refine((v) => v === "" || /^\d{1,9}$/.test(v), "Enter a whole number, or leave it empty for no limit")
-    .transform((v) => (v === "" ? 0 : Number(v))),
-  sendRatePerSecond: z
-    .string()
-    .trim()
-    .refine(
-      (v) => /^\d{1,3}$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_SEND_RATE,
-      `Enter a number from 1 to ${MAX_SEND_RATE}`,
-    )
-    .transform(Number),
-});
 
 export async function saveSendingLimits(_prev: SettingsFormState, formData: FormData): Promise<SettingsFormState> {
   const session = await requirePermission("settings");

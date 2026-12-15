@@ -1,4 +1,5 @@
-import { collections } from "@/db";
+import { globalCollections } from "@/db";
+import { currentBusinessIdOrNull } from "./business-context";
 import { newId, type AuditLogDoc } from "@/db/schema";
 
 // Activity log: who did what, shown to admins on Settings > Activity log.
@@ -73,8 +74,9 @@ export function buildAuditEntry(actor: AuditActor | null, action: string, obj: A
  */
 export async function audit(actor: AuditActor | null, action: string, obj: AuditObject): Promise<void> {
   try {
-    const { auditLog } = await collections();
-    await auditLog.insertOne(buildAuditEntry(actor, action, obj));
+    const { auditLog } = await globalCollections();
+    // Logged under the business it happened in (null = app-wide, e.g. no business selected).
+    await auditLog.insertOne({ ...buildAuditEntry(actor, action, obj), businessId: await currentBusinessIdOrNull() });
   } catch (err) {
     console.error("[audit] could not write the activity log:", err instanceof Error ? err.message : err);
   }
@@ -90,10 +92,11 @@ export interface AuditEntry {
   createdAt: Date;
 }
 
-/** Newest first. */
+/** Newest first: what happened in this business, plus app-wide entries. */
 export async function listAuditLog(limit = 200): Promise<AuditEntry[]> {
-  const { auditLog } = await collections();
-  const docs = await auditLog.find({}).sort({ createdAt: -1, _id: -1 }).limit(limit).toArray();
+  const { auditLog } = await globalCollections();
+  const businessId = await currentBusinessIdOrNull();
+  const docs = await auditLog.find({ businessId: { $in: [businessId, null] } }).sort({ createdAt: -1, _id: -1 }).limit(limit).toArray();
   return docs.map((d) => ({
     id: d._id,
     actorEmail: d.actorEmail,

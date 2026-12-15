@@ -1,4 +1,5 @@
 import type { ApiKeyDoc } from "@/db/schema";
+import { fillBusiness, runWithBusinessToBeSet } from "@/lib/business-context";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 import { authenticateApiKey, bearerToken } from "./keys";
 
@@ -49,6 +50,11 @@ export async function authenticate(request: Request): Promise<{ ok: true; key: A
   }
   const limited = await rateLimit(`api:key:${key._id}`, KEY_LIMIT);
   if (!limited.ok) return { ok: false, response: tooManyRequests(limited.retryAfterSeconds) };
+  // A key belongs to one business: the rest of the request works in it (see handleApi).
+  if (!key.businessId) {
+    return { ok: false, response: apiError(401, "unauthorized", "This API key is not valid.", { "WWW-Authenticate": "Bearer" }) };
+  }
+  fillBusiness(key.businessId);
   return { ok: true, key };
 }
 
@@ -80,7 +86,8 @@ export async function readJsonObject(
 /** Wrap a handler so unexpected failures become a JSON 500 instead of an HTML error page. */
 export async function handleApi(handler: () => Promise<Response>): Promise<Response> {
   try {
-    return await handler();
+    // authenticate() fills in the key's business; nothing can read business data before that.
+    return await runWithBusinessToBeSet(handler);
   } catch (err) {
     console.error("[api] request failed", err);
     return apiError(500, "server_error", "Something went wrong. Please try again.");

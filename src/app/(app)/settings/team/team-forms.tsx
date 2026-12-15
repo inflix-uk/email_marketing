@@ -17,17 +17,12 @@ import {
   type TeamFormState,
 } from "./actions";
 
-function RoleOptions() {
-  return (
-    <>
-      {ROLES.map((r) => (
-        <option key={r} value={r}>
-          {ROLE_LABELS[r]}
-        </option>
-      ))}
-    </>
-  );
-}
+// Plain <option> elements, not a component: <Select> reads its options from its direct children.
+const roleOptions = ROLES.map((r) => (
+  <option key={r} value={r}>
+    {ROLE_LABELS[r]}
+  </option>
+));
 
 /** What each role can do, in one short list. */
 export function RoleHelp() {
@@ -111,7 +106,7 @@ function RoleAndAccess({
   return (
     <>
       <Select name="role" defaultValue="editor" aria-label="Role" className="sm:w-32" onChange={(e) => setRole(e.target.value)}>
-        <RoleOptions />
+        {roleOptions}
       </Select>
       <Button type="submit" disabled={pending}>
         {pending ? "Adding..." : "Add"}
@@ -237,14 +232,16 @@ function BusinessAccess({ row, businesses }: { row: TeamRow; businesses: Busines
   return (
     <form ref={formRef} action={dispatch} className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-busy={pending}>
       <input type="hidden" name="id" value={row.id} />
-      <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <legend className="float-left mr-1 text-xs text-slate-500">Can open:</legend>
-        <BusinessChecks
-          businesses={businesses}
-          checked={row.businessIds}
-          idPrefix={`access-${row.id}`}
-          onChange={() => formRef.current?.requestSubmit()}
-        />
+      <fieldset>
+        <legend className="mb-1 text-xs text-slate-500">Can open</legend>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          <BusinessChecks
+            businesses={businesses}
+            checked={row.businessIds}
+            idPrefix={`access-${row.id}`}
+            onChange={() => formRef.current?.requestSubmit()}
+          />
+        </div>
       </fieldset>
       {state.error ? <span className="text-xs text-red-600">{state.error}</span> : null}
       {state.savedAt && !pending && !state.error ? <span className="text-xs text-emerald-700">Saved</span> : null}
@@ -267,7 +264,7 @@ function RolePicker({ row }: { row: TeamRow }) {
         className="w-28"
         onChange={() => formRef.current?.requestSubmit()}
       >
-        <RoleOptions />
+        {roleOptions}
       </Select>
       {state.error ? <span className="text-xs text-red-600">{state.error}</span> : null}
       {state.message && !pending ? <span className="text-xs text-emerald-700">Saved</span> : null}

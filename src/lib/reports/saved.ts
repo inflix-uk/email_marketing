@@ -1,4 +1,4 @@
-import { collections } from "@/db";
+import { collections, globalCollections } from "@/db";
 import { newId } from "@/db/schema";
 import { normalizeEmail } from "@/lib/utils";
 
@@ -12,7 +12,7 @@ export interface SavedReport {
 
 /** users._id for a signed-in email, or null when the account is gone. */
 export async function userIdForEmail(email: string): Promise<string | null> {
-  const { users } = await collections();
+  const { users } = await globalCollections();
   const user = await users.findOne({ email: normalizeEmail(email) }, { projection: { _id: 1 } });
   return user?._id ?? null;
 }

@@ -14,7 +14,7 @@ type Action = (prev: SettingsFormState, formData: FormData) => Promise<SettingsF
  * React resets uncontrolled inputs after a form action, which would wipe what
  * was typed (e.g. after a failed test email or a validation error).
  */
-function useSettingsForm(action: Action) {
+export function useSettingsForm(action: Action) {
   const [state, dispatch, pending] = useActionState(action, {});
   // Which submit button was used (its value), for the pending label.
   const [intent, setIntent] = useState<string | null>(null);
@@ -28,7 +28,7 @@ function useSettingsForm(action: Action) {
   return { state, pending, intent, onSubmit, errors: state.fieldErrors ?? {} };
 }
 
-function Result({ state, pending }: { state: SettingsFormState; pending: boolean }) {
+export function Result({ state, pending }: { state: SettingsFormState; pending: boolean }) {
   if (pending) return null;
   if (state.error) {
     return (
@@ -102,7 +102,7 @@ export function EmailSendingForm({ initial, testTo }: { initial: SmtpFormValues;
 
 const PORT_ENCRYPTION: Record<string, string> = { "465": "true", "587": "false", "25": "false", "2525": "false" };
 
-function SmtpFields({ initial, errors }: { initial: SmtpFormValues; errors: Record<string, string[] | undefined> }) {
+export function SmtpFields({ initial, errors }: { initial: SmtpFormValues; errors: Record<string, string[] | undefined> }) {
   const [provider, setProvider] = useState(() => detectProvider(initial.host));
   const hint = PROVIDERS.find((p) => p.id === provider)?.hint;
 
@@ -228,7 +228,7 @@ export function SenderForm({
           <Input id="reply-to" name="replyTo" type="email" defaultValue={initial.replyTo} placeholder="Same as From email" />
         </Field>
         <Field
-          label="Company address"
+          label="Postal address"
           htmlFor="company-address"
           error={errors.companyAddress}
           hint="Shown in every email footer - required by law."
@@ -263,7 +263,7 @@ export function SenderForm({
           label="Website address of this app"
           htmlFor="app-url"
           error={errors.appUrl}
-          hint={appUrlSaved ? "Used for unsubscribe links." : "Used for unsubscribe links. Not saved yet - click Save."}
+          hint={appUrlSaved ? "Used for unsubscribe links. The same for every business." : "Used for unsubscribe links. The same for every business. Not saved yet - click Save."}
           className="sm:col-span-2"
         >
           <Input

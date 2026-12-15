@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { getAuthSecret, getSettings } from "./settings";
+import { getAppUrl, getAuthSecret } from "./settings";
 
 // HMAC signatures for public links (unsubscribe, click tracking) so they
 // can't be forged or turned into an open redirect.
@@ -14,8 +14,8 @@ export interface LinkContext {
 }
 
 export async function getLinkContext(): Promise<LinkContext> {
-  const [settings, secret] = await Promise.all([getSettings(), getAuthSecret()]);
-  return { appUrl: settings.appUrl.replace(/\/+$/, ""), secret };
+  const [appUrl, secret] = await Promise.all([getAppUrl(), getAuthSecret()]);
+  return { appUrl: appUrl.replace(/\/+$/, ""), secret };
 }
 
 export function sign(ctx: LinkContext, value: string): string {

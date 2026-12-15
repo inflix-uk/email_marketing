@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState } from "react";
-import { SubmitButton } from "@/components/ui/button";
+import { startTransition, useActionState, type FormEvent } from "react";
+import { Button, SubmitButton } from "@/components/ui/button";
 import { Alert, Field, Input } from "@/components/ui/form";
 import { connectDatabase, createAdmin, type SetupFormState } from "./actions";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -42,12 +42,21 @@ export function ConnectForm({ initialError }: { initialError?: string }) {
 }
 
 export function AccountForm() {
-  const [state, action] = useActionState<SetupFormState, FormData>(createAdmin, {});
+  const [state, action, pending] = useActionState<SetupFormState, FormData>(createAdmin, {});
+  // Submitted through a transition, not <form action>: React would clear what was typed after an error.
+  function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    startTransition(() => action(formData));
+  }
   return (
-    <form action={action} className="space-y-4">
+    <form onSubmit={onSubmit} className="space-y-4">
       {state.error ? <Alert tone="error">{state.error}</Alert> : null}
+      <Field label="Business name" htmlFor="businessName" error={state.fieldErrors?.businessName}>
+        <Input id="businessName" name="businessName" autoComplete="organization" required autoFocus maxLength={100} />
+      </Field>
       <Field label="Your email" htmlFor="email" error={state.fieldErrors?.email}>
-        <Input id="email" name="email" type="email" autoComplete="email" required autoFocus />
+        <Input id="email" name="email" type="email" autoComplete="email" required />
       </Field>
       <Field label="Password" htmlFor="password" error={state.fieldErrors?.password}>
         <PasswordInput id="password" name="password" autoComplete="new-password" required />
@@ -55,9 +64,9 @@ export function AccountForm() {
       <Field label="Confirm password" htmlFor="confirm" error={state.fieldErrors?.confirm}>
         <PasswordInput id="confirm" name="confirm" autoComplete="new-password" required />
       </Field>
-      <SubmitButton className="w-full" pendingText="Creating account...">
-        Create account
-      </SubmitButton>
+      <Button type="submit" className="w-full" disabled={pending}>
+        {pending ? "Creating account..." : "Create account"}
+      </Button>
     </form>
   );
 }

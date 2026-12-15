@@ -1,6 +1,8 @@
 "use server";
 
 import { z } from "zod";
+import { businessOfSend } from "@/lib/businesses";
+import { runWithBusiness } from "@/lib/business-context";
 import { getUnsubscribeInfo, leaveLists, unsubscribeBySend } from "@/lib/sending";
 import { getLinkContext, verifyUnsubscribe } from "@/lib/tokens";
 
@@ -43,16 +45,21 @@ export async function unsubscribeAction(_prev: UnsubscribeState, formData: FormD
   try {
     const ctx = await getLinkContext();
     if (!verifyUnsubscribe(ctx, sendId, s)) return { error: "This unsubscribe link is invalid." };
+    // The recipient isn't signed in: work in the business the email came from.
+    const businessId = await businessOfSend(sendId);
+    if (!businessId) return notFound;
 
-    if (intent === "save") {
-      // Only lists that were on the page can be left: one added since stays untouched.
-      const left = await leaveLists(sendId, shown.filter((id) => !keep.includes(id)));
-      const info = left ? await getUnsubscribeInfo(sendId) : null;
-      return info ? { done: "saved", lists: info.lists } : notFound;
-    }
+    return await runWithBusiness(businessId, async (): Promise<UnsubscribeState> => {
+      if (intent === "save") {
+        // Only lists that were on the page can be left: one added since stays untouched.
+        const left = await leaveLists(sendId, shown.filter((id) => !keep.includes(id)));
+        const info = left ? await getUnsubscribeInfo(sendId) : null;
+        return info ? { done: "saved", lists: info.lists } : notFound;
+      }
 
-    const result = await unsubscribeBySend(sendId);
-    return result === "not_found" ? notFound : { done: result };
+      const result = await unsubscribeBySend(sendId);
+      return result === "not_found" ? notFound : { done: result };
+    });
   } catch (err) {
     console.error("[unsubscribe] failed", err);
     return { error: "Something went wrong. Please try again in a moment." };

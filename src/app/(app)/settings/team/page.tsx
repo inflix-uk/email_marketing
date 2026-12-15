@@ -3,7 +3,8 @@ import Link from "next/link";
 import { ButtonLink, SubmitButton } from "@/components/ui/button";
 import { Alert } from "@/components/ui/form";
 import { Card, CardBody, CardHeader, PageHeader } from "@/components/ui/layout";
-import { INVITE_LINK_DAYS, listTeam, requireSession } from "@/lib/auth";
+import { getCurrentBusiness, INVITE_LINK_DAYS, listTeam, requireSession } from "@/lib/auth";
+import { listBusinesses } from "@/lib/businesses";
 import { can } from "@/lib/permissions";
 import { removeTeammateAction, signOutEverywhereAction } from "./actions";
 import { AddTeammateForm, RoleHelp, TeamTable } from "./team-forms";
@@ -29,7 +30,9 @@ export default async function TeamPage({
 }) {
   const session = await requireSession();
   const query = await searchParams;
-  const team = await listTeam();
+  const [team, allBusinesses, current] = await Promise.all([listTeam(), listBusinesses(), getCurrentBusiness()]);
+  // Only admins see every business; others only the ones they may open.
+  const businesses = (can(session.role, "team") ? allBusinesses : (current?.businesses ?? [])).map((b) => ({ id: b.id, name: b.name }));
   // Only admins manage the team; everyone else sees who is on it.
   const manage = can(session.role, "team");
 
@@ -83,8 +86,10 @@ export default async function TeamPage({
                 pending: m.pending,
                 isYou: m.email === session.email,
                 role: m.role,
+                businessIds: m.businessIds,
               }))}
               manage={manage}
+              businesses={businesses}
             />
           </Card>
 
@@ -93,7 +98,7 @@ export default async function TeamPage({
               <CardHeader title="Add someone" description="They get a link to set their own password." />
               <CardBody>
                 <div className="space-y-4">
-                  <AddTeammateForm linkDays={INVITE_LINK_DAYS} />
+                  <AddTeammateForm linkDays={INVITE_LINK_DAYS} businesses={businesses} currentBusinessId={current?.business.id ?? null} />
                   <RoleHelp />
                 </div>
               </CardBody>

@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { collections } from "@/db";
+import { collections, globalCollections } from "@/db";
 import { newId, type ApiKeyDoc } from "@/db/schema";
 
 // API keys for the public REST API (/api/v1). The full key is shown once when
@@ -62,7 +62,8 @@ export async function revokeApiKey(id: string): Promise<boolean> {
 export async function authenticateApiKey(key: string | null): Promise<ApiKeyDoc | null> {
   if (!key || !KEY_RE.test(key)) return null;
   const keyHash = hashApiKey(key);
-  const { apiKeys } = await collections();
+  // Any business's key: the key says which business the request works in.
+  const { apiKeys } = await globalCollections();
   const doc = await apiKeys.findOneAndUpdate({ keyHash }, { $set: { lastUsedAt: new Date() } });
   if (!doc) return null;
   const stored = Buffer.from(doc.keyHash);

@@ -8,7 +8,9 @@ import { Select } from "@/components/ui/select";
 import { ROLE_DESCRIPTIONS, ROLE_LABELS, ROLES, type Role } from "@/lib/permissions";
 import {
   addTeammate,
+  changeBusinessesAction,
   changeRoleAction,
+  type BusinessAccessState,
   newInviteLink,
   type InviteLink,
   type RoleFormState,
@@ -91,7 +93,89 @@ function InviteLinkBox({ link, linkDays }: { link: InviteLink; linkDays: number 
 // Add teammate
 // ---------------------------------------------------------------------------
 
-export function AddTeammateForm({ linkDays }: { linkDays: number }) {
+/**
+ * Role dropdown, Add button and (for editors/viewers) the businesses they may
+ * open. Its own component inside the keyed form, so the chosen role resets
+ * together with the form after someone was added.
+ */
+function RoleAndAccess({
+  businesses,
+  currentBusinessId,
+  pending,
+}: {
+  businesses: BusinessOption[];
+  currentBusinessId: string | null;
+  pending: boolean;
+}) {
+  const [role, setRole] = useState<string>("editor");
+  return (
+    <>
+      <Select name="role" defaultValue="editor" aria-label="Role" className="sm:w-32" onChange={(e) => setRole(e.target.value)}>
+        <RoleOptions />
+      </Select>
+      <Button type="submit" disabled={pending}>
+        {pending ? "Adding..." : "Add"}
+      </Button>
+      {role === "admin" ? (
+        <p className="basis-full pt-1 text-xs text-slate-500">Admins can open every business.</p>
+      ) : businesses.length > 1 ? (
+        <fieldset className="flex basis-full flex-wrap gap-x-4 gap-y-1 pt-2">
+          <legend className="mb-1 text-xs font-medium text-slate-700">Businesses they can open</legend>
+          <BusinessChecks businesses={businesses} checked={currentBusinessId ? [currentBusinessId] : []} idPrefix="new-teammate" />
+        </fieldset>
+      ) : (
+        businesses.map((b) => <input key={b.id} type="hidden" name="businessIds" value={b.id} />)
+      )}
+    </>
+  );
+}
+
+export interface BusinessOption {
+  id: string;
+  name: string;
+}
+
+/** Tick boxes for the businesses someone may open. */
+function BusinessChecks({
+  businesses,
+  checked,
+  onChange,
+  idPrefix,
+}: {
+  businesses: BusinessOption[];
+  checked: string[];
+  onChange?: () => void;
+  idPrefix: string;
+}) {
+  return (
+    <div className="contents">
+      {businesses.map((b) => (
+        <label key={b.id} htmlFor={`${idPrefix}-${b.id}`} className="flex items-center gap-1.5 text-sm text-slate-700">
+          <input
+            id={`${idPrefix}-${b.id}`}
+            type="checkbox"
+            name="businessIds"
+            value={b.id}
+            defaultChecked={checked.includes(b.id)}
+            onChange={onChange}
+            className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+          />
+          {b.name}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+export function AddTeammateForm({
+  linkDays,
+  businesses,
+  currentBusinessId,
+}: {
+  linkDays: number;
+  businesses: BusinessOption[];
+  currentBusinessId: string | null;
+}) {
   const [state, dispatch, pending] = useActionState<TeamFormState, FormData>(addTeammate, {});
 
   // Submitted through a transition rather than <form action>, so a validation
@@ -110,7 +194,7 @@ export function AddTeammateForm({ linkDays }: { linkDays: number }) {
       {/* Re-mount (clearing the field) once someone was added. `action` is the no-JavaScript fallback. */}
       <form key={state.link?.url ?? "new"} action={dispatch} onSubmit={onSubmit} className="space-y-1.5">
         {state.error ? <Alert tone="error">{state.error}</Alert> : null}
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex flex-col flex-wrap gap-2 sm:flex-row">
           <Input
             name="email"
             type="email"
@@ -121,14 +205,10 @@ export function AddTeammateForm({ linkDays }: { linkDays: number }) {
             className="min-w-0 flex-1"
             required
           />
-          <Select name="role" defaultValue="editor" aria-label="Role" className="sm:w-32">
-            <RoleOptions />
-          </Select>
-          <Button type="submit" disabled={pending}>
-            {pending ? "Adding..." : "Add"}
-          </Button>
+          <RoleAndAccess businesses={businesses} currentBusinessId={currentBusinessId} pending={pending} />
         </div>
         {emailError ? <p className="text-xs text-red-600">{emailError}</p> : null}
+        {state.fieldErrors?.businessIds ? <p className="text-xs text-red-600">{state.fieldErrors.businessIds[0]}</p> : null}
       </form>
     </div>
   );
@@ -146,6 +226,30 @@ export interface TeamRow {
   pending: boolean;
   isYou: boolean;
   role: Role;
+  /** Businesses an editor/viewer may open. */
+  businessIds: string[];
+}
+
+/** Which businesses an editor/viewer may open; saves on every tick. */
+function BusinessAccess({ row, businesses }: { row: TeamRow; businesses: BusinessOption[] }) {
+  const [state, dispatch, pending] = useActionState<BusinessAccessState, FormData>(changeBusinessesAction, {});
+  const formRef = useRef<HTMLFormElement>(null);
+  return (
+    <form ref={formRef} action={dispatch} className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-busy={pending}>
+      <input type="hidden" name="id" value={row.id} />
+      <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <legend className="float-left mr-1 text-xs text-slate-500">Can open:</legend>
+        <BusinessChecks
+          businesses={businesses}
+          checked={row.businessIds}
+          idPrefix={`access-${row.id}`}
+          onChange={() => formRef.current?.requestSubmit()}
+        />
+      </fieldset>
+      {state.error ? <span className="text-xs text-red-600">{state.error}</span> : null}
+      {state.savedAt && !pending && !state.error ? <span className="text-xs text-emerald-700">Saved</span> : null}
+    </form>
+  );
 }
 
 /** Changes the role as soon as another one is picked. */
@@ -176,11 +280,13 @@ function Row({
   canRemove,
   linkDays,
   manage,
+  businesses,
 }: {
   row: TeamRow;
   canRemove: boolean;
   linkDays: number;
   manage: boolean;
+  businesses: BusinessOption[];
 }) {
   const [state, dispatch, pending] = useActionState<TeamFormState, FormData>(newInviteLink, {});
 
@@ -194,6 +300,19 @@ function Row({
             {row.isYou ? <Badge tone="indigo">You</Badge> : null}
             {row.pending ? <Badge tone="yellow">Invited</Badge> : null}
           </span>
+          {businesses.length > 1 ? (
+            <div className="mt-1.5">
+              {row.role === "admin" ? (
+                <span className="text-xs text-slate-500">Can open: every business</span>
+              ) : manage && !row.isYou ? (
+                <BusinessAccess row={row} businesses={businesses} />
+              ) : (
+                <span className="text-xs text-slate-500">
+                  Can open: {businesses.filter((b) => row.businessIds.includes(b.id)).map((b) => b.name).join(", ") || "no business"}
+                </span>
+              )}
+            </div>
+          ) : null}
         </Td>
         <Td>
           {manage && !row.isYou ? (
@@ -235,13 +354,23 @@ function Row({
   );
 }
 
-export function TeamTable({ rows, linkDays, manage }: { rows: TeamRow[]; linkDays: number; manage: boolean }) {
+export function TeamTable({
+  rows,
+  linkDays,
+  manage,
+  businesses,
+}: {
+  rows: TeamRow[];
+  linkDays: number;
+  manage: boolean;
+  businesses: BusinessOption[];
+}) {
   const canRemove = rows.length > 1;
   return (
     <Table>
       <TBody>
         {rows.map((row) => (
-          <Row key={row.id} row={row} canRemove={canRemove} linkDays={linkDays} manage={manage} />
+          <Row key={row.id} row={row} canRemove={canRemove} linkDays={linkDays} manage={manage} businesses={businesses} />
         ))}
       </TBody>
     </Table>

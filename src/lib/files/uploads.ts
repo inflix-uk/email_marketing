@@ -1,6 +1,7 @@
 import type { Readable } from "node:stream";
 import { GridFSBucket, type Collection, type ObjectId } from "mongodb";
 import { getDb } from "@/db";
+import { currentBusinessId } from "@/lib/business-context";
 import { newId } from "@/db/schema";
 import { checkImage, cleanImageName, isImageContentType, type ImageContentType } from "./image-type";
 
@@ -23,6 +24,8 @@ interface UploadFileDoc {
     contentType?: string;
     /** Email of the admin who uploaded it. */
     uploadedBy?: string | null;
+    /** The business whose image library it is in. */
+    businessId?: string | null;
   };
 }
 
@@ -86,7 +89,8 @@ export async function saveImage(bytes: Uint8Array, name: string, uploadedBy: str
   const id = newId();
   const filename = cleanImageName(name, check.contentType);
   const stream = bucket.openUploadStreamWithId(gridId(id), filename, {
-    metadata: { contentType: check.contentType, uploadedBy },
+    // Each business has its own image library (the public /api/files/<id> link works for all).
+    metadata: { contentType: check.contentType, uploadedBy, businessId: await currentBusinessId() },
   });
   await new Promise<void>((resolve, reject) => {
     stream.once("finish", () => resolve());
@@ -114,22 +118,23 @@ export async function openImageStream(id: string): Promise<Readable> {
   return bucket.openDownloadStream(gridId(id));
 }
 
-/** Newest uploads first. */
+/** Newest uploads of the current business first. */
 export async function listRecentImages(limit = 24): Promise<StoredImage[]> {
   const { files } = await open();
   const docs = await files
-    .find({})
+    .find({ "metadata.businessId": await currentBusinessId() })
     .sort({ uploadDate: -1, _id: 1 })
     .limit(Math.min(100, Math.max(1, limit)))
     .toArray();
   return docs.map(toStoredImage).filter((image): image is StoredImage => image !== null);
 }
 
-/** Delete an upload and its chunks. False when it didn't exist. */
+/** Delete an upload of the current business and its chunks. False when it didn't exist. */
 export async function deleteImage(id: string): Promise<boolean> {
   if (!isPlausibleFileId(id)) return false;
   const { bucket, files } = await open();
-  if ((await files.countDocuments({ _id: id }, { limit: 1 })) === 0) return false;
+  const businessId = await currentBusinessId();
+  if ((await files.countDocuments({ _id: id, "metadata.businessId": businessId }, { limit: 1 })) === 0) return false;
   try {
     await bucket.delete(gridId(id));
     return true;

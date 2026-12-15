@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { inBusinessOfSend } from "@/lib/businesses";
 import { unsubscribeBySend } from "@/lib/sending";
 import { getLinkContext, verifyUnsubscribe } from "@/lib/tokens";
 
@@ -26,7 +27,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return text("Invalid unsubscribe link", 400);
   }
   try {
-    const result = await unsubscribeBySend(sendId);
+    const result = (await inBusinessOfSend(sendId, () => unsubscribeBySend(sendId))) ?? "not_found";
     // Deleted send/contact: nothing left to email, so the request is satisfied.
     if (result === "not_found") return text("This subscription no longer exists.");
     return text(result === "already" ? "You were already unsubscribed." : "You have been unsubscribed.");

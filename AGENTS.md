@@ -16,7 +16,7 @@ Stack: Next.js 16 App Router + React 19 + Tailwind v4, MongoDB (official `mongod
 
 ## Configuration - nothing lives in .env
 - First run: `/setup` asks for the MongoDB connection string (saved to `data/config.json`, git-ignored) and creates the admin account (`users` collection).
-- Everything else (SMTP, sender, company address, app URL, sending limits = emails per day / per second) is one settings document edited on `/settings`: `getSettings()` / `updateSettings()` in `src/lib/settings.ts` (5 s cache, shared by web + worker).
+- App-wide settings (app URL, secrets) are one settings document. Sender, SMTP, company address, time zone and sending limits live on each **business** (`businesses` collection). `getSettings()` returns the current business's settings + the app URL; `updateSettings()` writes `appUrl` app-wide and the rest to the current business (`src/lib/settings.ts`, 5 s cache, shared by web + worker).
 - Optional env overrides for servers only: `MONGODB_URI`, `AUTH_SECRET`.
 
 ## Commands
@@ -32,6 +32,13 @@ Stack: Next.js 16 App Router + React 19 + Tailwind v4, MongoDB (official `mongod
 - `src/lib/sending/` - campaign queueing, message building, worker loop logic.
 - `src/components/ui/` - UI kit (Button, ButtonLink, SubmitButton, Input, Textarea, Select, Field, Alert, PageHeader, Card, CardHeader, CardBody, Stat, EmptyState, Table/Th/Td/TBody, Badge, StatusBadge).
 - `src/app/(app)/` - authenticated pages. Public: `/setup`, `/login`, `/u/[sendId]`, `/api/t/*`, `/api/unsubscribe/*`.
+
+## Businesses (multi-tenant)
+- Each business is a fully separate workspace: contacts, lists, templates, campaigns, sends, opens, clicks, segments, forms, automations, enrollments, API keys and saved reports carry `businessId`. The same email can be a contact in two businesses.
+- `collections()` (src/db/index.ts) returns those collections **scoped to the current business** (filters, inserts, aggregations and bulk writes get `businessId` automatically; unknown methods throw). Use `globalCollections()` only for shared data (users, settings, businesses, rateLimits, audit_log) and cross-business lookups.
+- The current business comes from `src/lib/business-context.ts`: signed-in requests resolve it from the `business` cookie (checked against access, `getCurrentBusiness()` in lib/auth.ts). Worker, public links (tracking, unsubscribe, forms, confirmation, webhooks) and the API must run inside `runWithBusiness(id, fn)` after looking up the owning send/form/contact/key (`businessOfSend` etc. in src/lib/businesses). `after()` callbacks need `bindBusiness`.
+- Admins open every business; editors/viewers only `user.businessIds` (Settings > Team). Businesses are added on `/settings/businesses/new`; the Settings cards edit the current business; the sidebar has the switcher.
+- The worker ticks once per business (own SMTP pool, pacer, daily quota and back-off). Pre-business installs are migrated on connect into business `FIRST_BUSINESS_ID` (flag `settings.businessesMigratedAt`).
 
 ## Data conventions (MongoDB)
 - `_id` is a string UUID (`newId()`); convert to app objects with `fromDoc` (`_id` -> `id`). Never expose ObjectIds.

@@ -1,4 +1,5 @@
 import { DatabaseNotConfiguredError } from "@/db";
+import { inBusinessOfSend } from "@/lib/businesses";
 import { countryFromHeaders } from "@/lib/reports/user-agent";
 import { recordOpen } from "@/lib/sending";
 
@@ -26,10 +27,12 @@ function pixelResponse(): Response {
 export async function GET(request: Request, { params }: { params: Promise<{ sendId: string }> }) {
   try {
     const { sendId } = await params;
-    await recordOpen(sendId, {
-      userAgent: request.headers.get("user-agent"),
-      country: countryFromHeaders(request.headers),
-    });
+    await inBusinessOfSend(sendId, () =>
+      recordOpen(sendId, {
+        userAgent: request.headers.get("user-agent"),
+        country: countryFromHeaders(request.headers),
+      }),
+    );
   } catch (err) {
     if (!(err instanceof DatabaseNotConfiguredError)) console.error("[tracking] failed to record open", err);
   }

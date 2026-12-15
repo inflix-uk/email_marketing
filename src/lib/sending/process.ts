@@ -21,7 +21,8 @@
 // process is mid-send.
 
 import type { Filter } from "mongodb";
-import { collections } from "@/db";
+import { collections, collectionsFor } from "@/db";
+import { currentBusinessId } from "@/lib/business-context";
 import type { AbTest, CampaignDoc, SendDoc, VariantTest } from "@/db/schema";
 import { contentForVariant } from "@/lib/campaign-types/hooks";
 import { classifySendError, sendEmail, type OutgoingEmail, type SendResult } from "@/lib/mailer";
@@ -60,9 +61,19 @@ export class Pacer {
   }
 }
 
-/** Rate from the settings, refreshed at the start of every batch. */
-let currentRate = 5;
-const defaultPacer = new Pacer(() => currentRate);
+/** One pacer per business (each has its own email server and rate), refreshed at the start of every batch. */
+const pacers = new Map<string, { rate: number; pacer: Pacer }>();
+
+function pacerFor(businessId: string, rate: number): Pacer {
+  let entry = pacers.get(businessId);
+  if (!entry) {
+    const created: { rate: number; pacer: Pacer } = { rate, pacer: new Pacer(() => created.rate) };
+    pacers.set(businessId, created);
+    entry = created;
+  }
+  entry.rate = rate;
+  return entry.pacer;
+}
 
 function sanitizeRate(value: unknown): number {
   const n = Number(value);
@@ -78,6 +89,8 @@ function scopeFilter<T extends { campaignId: string }>(campaignIds?: string[]): 
 // ---------------------------------------------------------------------------
 
 interface SentRecord {
+  /** The business of the send: the retry may run while another business is current. */
+  businessId: string;
   messageId: string;
   sentAt: Date;
   email: string;
@@ -94,7 +107,7 @@ const unrecorded = new Map<string, SentRecord>();
 async function markSent(sendId: string, rec: SentRecord, tries = 3): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
     try {
-      const { sends } = await collections();
+      const { sends } = await collectionsFor(rec.businessId);
       await sends.updateOne(
         { _id: sendId },
         {
@@ -326,7 +339,6 @@ export async function processBatch(opts: ProcessBatchOptions = {}): Promise<Batc
 
   const settings = await getSettings();
   const rate = sanitizeRate(settings.sendRatePerSecond);
-  currentRate = rate;
   const limit = opts.limit ?? Math.min(500, Math.max(10, Math.ceil(rate * 10)));
 
   const { campaigns, sends } = await collections();
@@ -407,7 +419,7 @@ export async function processBatch(opts: ProcessBatchOptions = {}): Promise<Batc
     unsubscribeFooter: settings.unsubscribeFooter,
   };
 
-  const pacer = opts.pacer ?? defaultPacer;
+  const pacer = opts.pacer ?? pacerFor(settings.businessId ?? "", rate);
   const touched = new Set<string>();
   /** Campaigns paused/cancelled during this batch: their remaining sends are left alone. */
   const halted = new Set<string>();
@@ -537,7 +549,7 @@ async function processOne(
     // 7. Record. From here on the email is out: never re-queue it.
     delivered = true;
     const sentAt = new Date();
-    await markSent(sendId, { messageId: sent.messageId, sentAt, email: contact.email, attempts });
+    await markSent(sendId, { businessId: await currentBusinessId(), messageId: sent.messageId, sentAt, email: contact.email, attempts });
     // Engagement timestamp for segments ("not emailed in 30 days"); best effort.
     await contacts
       .updateOne({ _id: claimed.contactId }, { $set: { lastEmailedAt: sentAt, updatedAt: sentAt } })

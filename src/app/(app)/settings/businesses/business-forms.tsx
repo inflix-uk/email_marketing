@@ -179,12 +179,12 @@ export function NewBusinessForm({
             <Input id="daily-send-limit" name="dailySendLimit" inputMode="numeric" placeholder="No limit" />
           </Field>
           <Field
-            label="Emails per second"
+            label="Emails per minute"
             htmlFor="send-rate"
-            error={errors.sendRatePerSecond}
+            error={errors.sendRatePerMinute}
             hint="How fast emails go out. Check your email provider's limit."
           >
-            <Input id="send-rate" name="sendRatePerSecond" inputMode="numeric" defaultValue="5" required />
+            <Input id="send-rate" name="sendRatePerMinute" inputMode="numeric" defaultValue="300" required />
           </Field>
         </div>
       </Section>

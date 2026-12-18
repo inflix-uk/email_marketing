@@ -23,7 +23,8 @@ export const smtpSchema = z.object({
   pass: z.string().max(1000, "Password is too long"),
 });
 
-export const MAX_SEND_RATE = 50;
+/** Most emails a minute the form accepts (50 a second). */
+export const MAX_SEND_RATE_PER_MINUTE = 3000;
 
 export const limitsSchema = z.object({
   // Empty or 0 = no daily limit.
@@ -32,15 +33,16 @@ export const limitsSchema = z.object({
     .trim()
     .refine((v) => v === "" || /^\d{1,9}$/.test(v), "Enter a whole number, or leave it empty for no limit")
     .transform((v) => (v === "" ? 0 : Number(v))),
-  sendRatePerSecond: z
+  // Asked per minute (easier to read), stored per second for the sender.
+  sendRatePerMinute: z
     .string()
     .trim()
     .refine(
-      (v) => /^\d{1,3}$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_SEND_RATE,
-      `Enter a number from 1 to ${MAX_SEND_RATE}`,
+      (v) => /^\d{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_SEND_RATE_PER_MINUTE,
+      `Enter a number from 1 to ${MAX_SEND_RATE_PER_MINUTE.toLocaleString("en-GB")}`,
     )
     .transform(Number),
-});
+}).transform(({ sendRatePerMinute, ...rest }) => ({ ...rest, sendRatePerSecond: sendRatePerMinute / 60 }));
 
 /** A website: empty, or an http(s) address ("zextons.co.uk" gets https:// added). */
 export const websiteSchema = z

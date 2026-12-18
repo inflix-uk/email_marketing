@@ -183,7 +183,7 @@ export async function saveSender(_prev: SettingsFormState, formData: FormData): 
 }
 
 // ---------------------------------------------------------------------------
-// Sending limits (emails per day / per second)
+// Sending limits (emails per day / per minute)
 // ---------------------------------------------------------------------------
 
 export async function saveSendingLimits(_prev: SettingsFormState, formData: FormData): Promise<SettingsFormState> {

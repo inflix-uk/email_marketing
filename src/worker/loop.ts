@@ -57,7 +57,7 @@ export function describeMailer(settings: AppSettings): string {
 
 function describeSettings(settings: AppSettings): string {
   const limit = settings.dailySendLimit > 0 ? `, daily limit ${settings.dailySendLimit}` : "";
-  return `mode: ${describeMailer(settings)}, rate ${settings.sendRatePerSecond}/s${limit}`;
+  return `mode: ${describeMailer(settings)}, rate ${Math.round(settings.sendRatePerSecond * 60)}/min${limit}`;
 }
 
 /** The database isn't set up yet, or can't be reached. */

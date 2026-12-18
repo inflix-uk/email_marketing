@@ -312,16 +312,16 @@ export function SendingLimitsForm({ initial }: { initial: { dailySendLimit: numb
           />
         </Field>
         <Field
-          label="Emails per second"
+          label="Emails per minute"
           htmlFor="send-rate"
-          error={errors.sendRatePerSecond}
+          error={errors.sendRatePerMinute}
           hint="How fast emails go out. Check your email provider's limit."
         >
           <Input
             id="send-rate"
-            name="sendRatePerSecond"
+            name="sendRatePerMinute"
             inputMode="numeric"
-            defaultValue={String(initial.sendRatePerSecond)}
+            defaultValue={String(Math.max(1, Math.round(initial.sendRatePerSecond * 60)))}
             required
           />
         </Field>

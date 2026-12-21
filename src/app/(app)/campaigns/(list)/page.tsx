@@ -275,7 +275,8 @@ function CampaignRow({
 }) {
   const draft = isEditable(row.status);
   const date = dateColumn(row);
-  const title = row.name || displaySubject(row.subject);
+  // Merge tags read as "[first name]" in the name too, like the subject.
+  const title = displaySubject(row.name || row.subject);
   const subjectLine = displaySubject(row.subject);
   const showStats = tab === "sent" || tab === "archived";
   // Like the report header: "Sent 17 Dec 2026, 13:31:48 · Samsung Buyers New-001".

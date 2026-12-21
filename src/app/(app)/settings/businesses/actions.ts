@@ -40,7 +40,7 @@ function logoFile(formData: FormData): File | null {
 async function storeLogo(businessId: string, file: File, uploadedBy: string): Promise<{ id: string } | { error: string }> {
   if (file.size > MAX_LOGO_BYTES) return { error: "The logo is too big - use an image under 2 MB." };
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const result = await runWithBusiness(businessId, () => saveImage(bytes, file.name || "logo", uploadedBy));
+  const result = await runWithBusiness(businessId, () => saveImage(bytes, file.name || "logo", uploadedBy, { kind: "logo" }));
   return result.ok ? { id: result.image.id } : { error: result.error };
 }
 

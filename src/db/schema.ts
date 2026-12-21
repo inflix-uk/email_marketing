@@ -82,6 +82,19 @@ export interface ListDoc {
   updatedAt: Date;
 }
 
+/** [media_folders] A folder in the Media library. Images (uploads.files) point at it with metadata.folderId. */
+export interface MediaFolderDoc {
+  _id: string;
+  businessId?: string;
+  name: string;
+  /** Lower-cased name: unique among the folder's siblings (see the index in src/db/index.ts). */
+  nameKey: string;
+  /** Containing folder; null = top level of the library. */
+  parentId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** [templates] */
 export interface TemplateDoc {
   _id: string;

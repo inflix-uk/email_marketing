@@ -24,6 +24,8 @@ const ACTION_LABELS: Record<string, string> = {
   "campaign.copy_to_list": "Copied campaign recipients to a list",
   "contacts.export": "Downloaded contacts",
   "template.delete": "Deleted a template",
+  "media.delete": "Deleted images",
+  "media_folder.delete": "Deleted a media folder",
   "contact.delete": "Deleted a contact",
   "contact.bulk_subscribe": "Subscribed contacts",
   "contact.bulk_unsubscribe": "Unsubscribed contacts",

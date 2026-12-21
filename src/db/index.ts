@@ -13,6 +13,7 @@ import type {
   EnrollmentDoc,
   FormDoc,
   ListDoc,
+  MediaFolderDoc,
   OpenDoc,
   RateLimitDoc,
   ReportDoc,
@@ -101,6 +102,7 @@ export const BUSINESS_COLLECTIONS = {
   enrollments: "enrollments",
   apiKeys: "apiKeys",
   reports: "reports",
+  mediaFolders: "media_folders",
 } as const;
 
 function businessTyped(db: Db) {
@@ -119,6 +121,7 @@ function businessTyped(db: Db) {
     enrollments: db.collection<EnrollmentDoc>("enrollments"),
     apiKeys: db.collection<ApiKeyDoc>("apiKeys"),
     reports: db.collection<ReportDoc>("reports"),
+    mediaFolders: db.collection<MediaFolderDoc>("media_folders"),
   };
 }
 
@@ -331,6 +334,8 @@ async function ensureIndexes(db: Db): Promise<void> {
     db.collection("reports").createIndexes([{ key: { ownerId: 1, name: 1 } }]),
     db.collection("campaigns").createIndexes([{ key: { startedAt: -1 } }]),
     db.collection("audit_log").createIndexes([{ key: { createdAt: -1 } }]),
+    // Folder names are unique among siblings (case-insensitive via nameKey).
+    db.collection("media_folders").createIndexes([{ key: { businessId: 1, parentId: 1, nameKey: 1 }, unique: true }]),
   ]);
 }
 

@@ -2,6 +2,7 @@ import type { Readable } from "node:stream";
 import { GridFSBucket, type Collection, type ObjectId } from "mongodb";
 import { getDb } from "@/db";
 import { currentBusinessId } from "@/lib/business-context";
+import { escapeRegex } from "@/lib/contacts/search";
 import { newId } from "@/db/schema";
 import { checkImage, cleanImageName, isImageContentType, type ImageContentType } from "./image-type";
 
@@ -26,6 +27,10 @@ interface UploadFileDoc {
     uploadedBy?: string | null;
     /** The business whose image library it is in. */
     businessId?: string | null;
+    /** Media library folder (media_folders); null/missing = top level. */
+    folderId?: string | null;
+    /** "logo" = a business logo: kept out of the Media library so it can't be deleted from there. */
+    kind?: "logo";
   };
 }
 
@@ -36,6 +41,8 @@ export interface StoredImage {
   /** Bytes. */
   size: number;
   uploadedAt: Date;
+  /** Media library folder; null = top level. */
+  folderId: string | null;
 }
 
 const FILE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -64,15 +71,25 @@ const globalForUploads = globalThis as unknown as { uploadsIndexed?: Promise<unk
 async function open(): Promise<{ bucket: GridFSBucket; files: Collection<UploadFileDoc> }> {
   const db = await getDb();
   const files = db.collection<UploadFileDoc>(`${UPLOADS_BUCKET}.files`);
-  // For the "recent images" list. Once per process; a failure only costs speed.
-  globalForUploads.uploadsIndexed ??= files.createIndex({ uploadDate: -1 }).catch(() => {});
+  // For the "recent images" list and the Media library. Once per process; a failure only costs speed.
+  globalForUploads.uploadsIndexed ??= Promise.all([
+    files.createIndex({ uploadDate: -1 }),
+    files.createIndex({ "metadata.businessId": 1, "metadata.folderId": 1, uploadDate: -1 }),
+  ]).catch(() => {});
   return { bucket: new GridFSBucket(db, { bucketName: UPLOADS_BUCKET }), files };
 }
 
 function toStoredImage(doc: UploadFileDoc): StoredImage | null {
   const contentType = doc.metadata?.contentType;
   if (!isImageContentType(contentType)) return null;
-  return { id: doc._id, name: doc.filename, contentType, size: doc.length, uploadedAt: doc.uploadDate };
+  return {
+    id: doc._id,
+    name: doc.filename,
+    contentType,
+    size: doc.length,
+    uploadedAt: doc.uploadDate,
+    folderId: doc.metadata?.folderId ?? null,
+  };
 }
 
 export type SaveImageResult = { ok: true; image: StoredImage } | { ok: false; error: string };
@@ -81,7 +98,12 @@ export type SaveImageResult = { ok: true; image: StoredImage } | { ok: false; er
  * Validate (size, real file type) and store an uploaded image.
  * `name` is only a label; the content type comes from the bytes.
  */
-export async function saveImage(bytes: Uint8Array, name: string, uploadedBy: string | null): Promise<SaveImageResult> {
+export async function saveImage(
+  bytes: Uint8Array,
+  name: string,
+  uploadedBy: string | null,
+  options: { folderId?: string | null; kind?: "logo" } = {},
+): Promise<SaveImageResult> {
   const check = checkImage(bytes);
   if (!check.ok) return check;
 
@@ -90,7 +112,13 @@ export async function saveImage(bytes: Uint8Array, name: string, uploadedBy: str
   const filename = cleanImageName(name, check.contentType);
   const stream = bucket.openUploadStreamWithId(gridId(id), filename, {
     // Each business has its own image library (the public /api/files/<id> link works for all).
-    metadata: { contentType: check.contentType, uploadedBy, businessId: await currentBusinessId() },
+    metadata: {
+      contentType: check.contentType,
+      uploadedBy,
+      businessId: await currentBusinessId(),
+      folderId: options.folderId ?? null,
+      ...(options.kind ? { kind: options.kind } : {}),
+    },
   });
   await new Promise<void>((resolve, reject) => {
     stream.once("finish", () => resolve());
@@ -100,7 +128,14 @@ export async function saveImage(bytes: Uint8Array, name: string, uploadedBy: str
 
   return {
     ok: true,
-    image: { id, name: filename, contentType: check.contentType, size: bytes.length, uploadedAt: new Date() },
+    image: {
+      id,
+      name: filename,
+      contentType: check.contentType,
+      size: bytes.length,
+      uploadedAt: new Date(),
+      folderId: options.folderId ?? null,
+    },
   };
 }
 
@@ -142,4 +177,98 @@ export async function deleteImage(id: string): Promise<boolean> {
     // Deleted by someone else in the meantime.
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Media library (src/app/(app)/media): images of the current business in folders.
+// Folder documents live in media_folders (src/lib/media); here only the files.
+// ---------------------------------------------------------------------------
+
+/** Images of the current business in the library (never business logos). */
+async function libraryFilter(extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  return { "metadata.businessId": await currentBusinessId(), "metadata.kind": { $ne: "logo" }, ...extra };
+}
+
+/**
+ * Images directly in `folderId` (null = top level), newest first; with `search`,
+ * images whose name contains it, in every folder. Older uploads without a folder
+ * are at the top level. `excludeIds` keeps business logos uploaded before
+ * metadata.kind existed out of the list.
+ */
+export async function listLibraryImages(
+  options: { folderId: string | null; search?: string; excludeIds?: string[]; limit?: number },
+): Promise<StoredImage[]> {
+  const { files } = await open();
+  const search = options.search?.trim();
+  const filter = await libraryFilter(
+    search
+      ? { filename: { $regex: escapeRegex(search), $options: "i" } }
+      : { "metadata.folderId": options.folderId },
+  );
+  if (options.excludeIds?.length) filter._id = { $nin: options.excludeIds };
+  const docs = await files
+    .find(filter)
+    .sort({ uploadDate: -1, _id: 1 })
+    .limit(Math.min(2000, Math.max(1, options.limit ?? 1000)))
+    .toArray();
+  return docs.map(toStoredImage).filter((image): image is StoredImage => image !== null);
+}
+
+/** Number of images directly in each folder ("" = top level). */
+export async function countLibraryImagesByFolder(excludeIds: string[] = []): Promise<Map<string, number>> {
+  const { files } = await open();
+  const match = await libraryFilter(excludeIds.length ? { _id: { $nin: excludeIds } } : {});
+  const rows = await files
+    .aggregate<{ _id: string | null; n: number }>([{ $match: match }, { $group: { _id: "$metadata.folderId", n: { $sum: 1 } } }])
+    .toArray();
+  return new Map(rows.map((r) => [r._id ?? "", r.n]));
+}
+
+/** Rename an image (its extension always matches its real type). Returns the new name, or null if not found. */
+export async function renameLibraryImage(id: string, name: string): Promise<string | null> {
+  if (!isPlausibleFileId(id)) return null;
+  const { files } = await open();
+  const doc = await files.findOne(await libraryFilter({ _id: id }));
+  const contentType = doc?.metadata?.contentType;
+  if (!doc || !isImageContentType(contentType)) return null;
+  const filename = cleanImageName(name, contentType);
+  await files.updateOne({ _id: id }, { $set: { filename } });
+  return filename;
+}
+
+/** Move images of the current business into `folderId` (null = top level). Returns how many moved. */
+export async function moveLibraryImages(ids: string[], folderId: string | null): Promise<number> {
+  const valid = ids.filter(isPlausibleFileId);
+  if (!valid.length) return 0;
+  const { files } = await open();
+  const result = await files.updateMany(await libraryFilter({ _id: { $in: valid } }), { $set: { "metadata.folderId": folderId } });
+  return result.matchedCount;
+}
+
+/** Delete images of the current business (and their chunks). Returns how many were deleted. */
+export async function deleteLibraryImages(ids: string[]): Promise<number> {
+  const valid = ids.filter(isPlausibleFileId);
+  if (!valid.length) return 0;
+  const { bucket, files } = await open();
+  const found = await files.find(await libraryFilter({ _id: { $in: valid } }), { projection: { _id: 1 } }).toArray();
+  let deleted = 0;
+  for (const { _id } of found) {
+    try {
+      await bucket.delete(gridId(_id));
+      deleted++;
+    } catch {
+      // Deleted by someone else in the meantime.
+    }
+  }
+  return deleted;
+}
+
+/** Ids of the current business's images in any of these folders. */
+export async function libraryImageIdsInFolders(folderIds: string[]): Promise<string[]> {
+  if (!folderIds.length) return [];
+  const { files } = await open();
+  const docs = await files
+    .find(await libraryFilter({ "metadata.folderId": { $in: folderIds } }), { projection: { _id: 1 } })
+    .toArray();
+  return docs.map((d) => d._id);
 }

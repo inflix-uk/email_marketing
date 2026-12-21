@@ -214,16 +214,9 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Se
                   <Th className="w-10">
                     <SelectAllCampaigns />
                   </Th>
-                  <Th>Campaign</Th>
+                  <Th className="w-full">Campaign</Th>
                   {tab === "outbox" || tab === "archived" ? <Th>Status</Th> : null}
                   <Th>{tab === "sent" ? "Sent" : tab === "drafts" ? "Last saved" : tab === "outbox" ? "Goes out" : "Date"}</Th>
-                  <Th className="text-right">People</Th>
-                  {tab === "sent" || tab === "archived" ? (
-                    <>
-                      <Th className="text-right">Opened</Th>
-                      <Th className="text-right">Clicked</Th>
-                    </>
-                  ) : null}
                   <Th className="text-right">
                     <span className="sr-only">Actions</span>
                   </Th>
@@ -294,7 +287,7 @@ function CampaignRow({
           className="relative z-10 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
         />
       </Td>
-      <Td className="max-w-md">
+      <Td className="w-full max-w-0">
         <div className="flex items-center gap-3">
           {row.html !== null ? (
             <EmailThumbnail html={row.html} className="hidden aspect-[4/3] w-20 shrink-0 rounded ring-1 ring-slate-200 sm:block" />
@@ -327,26 +320,40 @@ function CampaignRow({
         </Td>
       ) : null}
       <Td className="whitespace-nowrap">
-        {row.status === "scheduled" && row.scheduledAt ? (
-          <span className="text-sm">{describeSchedule({ ...row, scheduledAt: row.scheduledAt })}</span>
-        ) : (
-          <>
-            {tab === "archived" ? <span className="mr-1 text-xs text-slate-500">{date.label}</span> : null}
-            {formatDateTime(date.value)}
-          </>
-        )}
+        <div className="text-sm text-slate-900">
+          {row.status === "scheduled" && row.scheduledAt ? (
+            describeSchedule({ ...row, scheduledAt: row.scheduledAt })
+          ) : (
+            <>
+              {tab === "archived" ? <span className="mr-1 text-xs text-slate-500">{date.label}</span> : null}
+              {formatDateTime(date.value)}
+            </>
+          )}
+        </div>
+        <div className="text-xs tabular-nums text-slate-500">
+          {draft ? (
+            <>{formatNumber(estimate ?? 0)} people</>
+          ) : (
+            <>
+              {formatNumber(stats?.total ?? row.totalRecipients)} people
+              {showStats ? (
+                <>
+                  {" · "}
+                  {row.format === "text" ? (
+                    <Muted text="opens N/A" title="Opens can't be tracked for plain-text emails" />
+                  ) : stats ? (
+                    <>{formatPercent(stats.opened, stats.sent)} opened</>
+                  ) : (
+                    <Muted />
+                  )}
+                  {" · "}
+                  {stats ? <>{formatPercent(stats.clicked, stats.sent)} clicked</> : <Muted />}
+                </>
+              ) : null}
+            </>
+          )}
+        </div>
       </Td>
-      <Td className="text-right tabular-nums">
-        {draft ? <span className="text-slate-500">{formatNumber(estimate ?? 0)}</span> : formatNumber(stats?.total ?? row.totalRecipients)}
-      </Td>
-      {showStats ? (
-        <>
-          <Td className="text-right tabular-nums">
-            {row.format === "text" ? <Muted text="N/A" title="Opens can't be tracked for plain-text emails" /> : stats ? formatPercent(stats.opened, stats.sent) : <Muted />}
-          </Td>
-          <Td className="text-right tabular-nums">{stats ? formatPercent(stats.clicked, stats.sent) : <Muted />}</Td>
-        </>
-      ) : null}
       <Td className="whitespace-nowrap text-right">
         <div className="relative z-10 inline-flex items-center justify-end gap-1">
           {draft && row.status === "draft" ? (

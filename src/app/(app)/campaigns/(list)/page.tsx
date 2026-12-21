@@ -29,8 +29,8 @@ import { BulkBar, BULK_FORM_ID, CampaignMoreMenu, SelectAllCampaigns } from "../
 import { FilterTabs } from "../_components/filter-tabs";
 import { Pagination } from "../_components/pagination";
 import { WorkspaceToolbar } from "../_components/workspace-toolbar";
-import { displaySubject } from "../_lib/display";
-import { isEditable, parsePage } from "../_lib/queries";
+import { campaignStatusLine, displaySubject } from "../_lib/display";
+import { getListNames, isEditable, parsePage } from "../_lib/queries";
 
 export const metadata: Metadata = { title: "Campaigns" };
 
@@ -172,11 +172,13 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Se
   // Sent campaigns report real numbers; drafts get an estimate from their lists.
   const reportIds = rows.filter((r) => !isEditable(r.status)).map((r) => r.id);
   const drafts = rows.filter((r) => isEditable(r.status));
-  const [stats, estimates] = await Promise.all([
+  const [stats, estimates, listNames] = await Promise.all([
     reportIds.length ? getCampaignsStats(reportIds) : Promise.resolve(new Map<string, CampaignStats>()),
     Promise.all(drafts.map(async (r) => [r.id, r.listIds.length ? await countRecipients(r.listIds) : 0] as const)).then(
       (entries) => new Map(entries),
     ),
+    // Names of every list used on this page, in one query (shown under each campaign).
+    getListNames(rows.flatMap((r) => r.listIds)).then((lists) => new Map(lists.map((l) => [l.id, l.name]))),
   ]);
 
   const base = { q: params.q, sort: params.sort, folder: params.folder };
@@ -235,6 +237,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Se
                     tab={tab}
                     stats={stats.get(row.id)}
                     estimate={estimates.get(row.id)}
+                    listNames={row.listIds.map((id) => listNames.get(id)).filter((n): n is string => Boolean(n))}
                     folders={folderNames}
                   />
                 ))}
@@ -259,12 +262,15 @@ function CampaignRow({
   tab,
   stats,
   estimate,
+  listNames,
   folders,
 }: {
   row: Row;
   tab: CampaignTab;
   stats?: CampaignStats;
   estimate?: number;
+  /** Names of the campaign's lists (deleted lists left out). */
+  listNames: string[];
   folders: string[];
 }) {
   const draft = isEditable(row.status);
@@ -272,6 +278,8 @@ function CampaignRow({
   const title = row.name || displaySubject(row.subject);
   const subjectLine = displaySubject(row.subject);
   const showStats = tab === "sent" || tab === "archived";
+  // Like the report header: "Sent 17 Dec 2026, 13:31:48 · Samsung Buyers New-001".
+  const sentLine = [campaignStatusLine(row), listNames.join(", ")].filter(Boolean).join(" · ");
 
   return (
     <tr className="relative hover:bg-slate-50">
@@ -303,6 +311,11 @@ function CampaignRow({
               {row.folder ? <Badge tone="indigo">{row.folder}</Badge> : null}
               {row.format === "text" ? <Badge>Plain text</Badge> : null}
             </span>
+            {!draft && sentLine ? (
+              <span className="block truncate text-xs text-slate-500" title={sentLine}>
+                {sentLine}
+              </span>
+            ) : null}
             {row.html !== null ? <DraftProgress row={row} /> : null}
           </div>
         </div>

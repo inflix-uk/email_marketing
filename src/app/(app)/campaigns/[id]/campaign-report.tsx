@@ -12,7 +12,7 @@ import { cancelSending, deleteCampaign, duplicateCampaign, pauseSending, resumeS
 import { ActionButton, ConfirmButton } from "../_components/action-buttons";
 import { FilterTabs } from "../_components/filter-tabs";
 import { CampaignTypeResults } from "../_components/type-results";
-import { displaySubject } from "../_lib/display";
+import { campaignStatusLine, displaySubject } from "../_lib/display";
 import { getListNames } from "../_lib/queries";
 import { AutoRefresh } from "./auto-refresh";
 import { AutoPrint, PrintButton } from "./print-button";
@@ -59,7 +59,7 @@ export async function CampaignReport({ campaign, state, autoPrint = false }: { c
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
             <StatusBadge status={campaign.status} />
-            <span>{statusLine(campaign)}</span>
+            <span>{campaignStatusLine(campaign)}</span>
             {lists.length ? <span>· {lists.map((l) => l.name).join(", ")}</span> : null}
           </span>
         }
@@ -215,16 +215,3 @@ export async function CampaignReport({ campaign, state, autoPrint = false }: { c
   );
 }
 
-function statusLine(campaign: Campaign): string {
-  switch (campaign.status) {
-    case "sending":
-    case "paused":
-      return `Started ${formatUkDateTime(campaign.startedAt)}`;
-    case "sent":
-      return `Sent ${formatUkDateTime(campaign.completedAt ?? campaign.startedAt)}`;
-    case "cancelled":
-      return `Stopped ${formatUkDateTime(campaign.completedAt ?? campaign.updatedAt)}`;
-    default:
-      return "";
-  }
-}
